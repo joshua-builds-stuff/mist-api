@@ -3,8 +3,8 @@
 **TL;DR:** Install the skill in your assistant's skills folder. Run `python scripts/refresh_openapi.py` one time. Then ask your assistant for Mist API help. It checks the real API reference before it writes code, and it asks before it changes anything in your organization.
 
 <!-- wtfm:revision -->
-> Documents **v1.0.1** (`292c43f`) · Doc revision **2** · Updated 2026-12-11
-> Latest change: Show batch results, response limits, and the rollback check before WLAN changes.
+> Documents **v1.0.1** (`f62dd3c`) · Doc revision **3** · Updated 2026-12-11
+> Latest change: Explain review exit codes and how to inspect a dynamic WLAN path.
 <!-- /wtfm:revision -->
 
 This guide is for people who use the skill. For people who change it, see [implementation.md](implementation.md).
@@ -57,9 +57,10 @@ The documentation tools need no token and do not connect to your Mist organizati
    ```bash
    cd ~/.claude/skills/mist-api
    python scripts/query_spec.py --help
+   python scripts/validate_tool.py --help
    ```
 
-   Check for `batch` in the help output. Older copies can show the same `VERSION` without this command. If it is missing, install the latest source from `main`.
+   Check for `batch` in the query help and `--json` in the validator help. Older copies can show the same `VERSION` without this command. If it is missing, install the latest source from `main`.
 
 4. Download the API reference. This step needs internet access.
 
@@ -213,7 +214,20 @@ error: batch query 2: Schema 'wlan' has no property named 'missing_field'
 
 Run any of these four scripts with `--help` to see its options. The shared module `mist_client.py` provides the REST client. When copying the CSV example, include `mist_resolver.py` and `mist_export.py`. The WLAN example also imports `mist_changes.py`.
 
-For a new tool, choose an [implementation](../references/choosing-tools.md), then try the [offline helper examples](../references/helpers.md). From the skill directory run `python scripts/validate_tool.py examples/list_sites.py` to check a known example against the cached export. Substitute your own Python file to review its requests. The [validation guide](../references/validation.md) explains each review step and how to interpret findings.
+### Review a Python tool without running it
+
+Choose an [implementation](../references/choosing-tools.md) and try the [offline helper examples](../references/helpers.md). Return to the skill directory. These checks use the cached export and need no tenant token.
+
+1. Check a read-only example with `python scripts/validate_tool.py examples/list_sites.py`. With export `2610.1.0`, this returned exit code 0.
+2. Run `python scripts/validate_tool.py --json examples/get_site_devices_to_csv.py`. The empty array `[]` means the supported checks found nothing to flag.
+3. Run `python scripts/validate_tool.py examples/update_wlan_stub.py`. This returned exit code 1 with the following review request.
+
+   ```text
+   line 47 [dynamic-call] Resolve method, path or unpacked arguments before relying on this check.
+   ```
+
+   The WLAN reader receives its path from the caller. Inspect `wlan_path` and the [change helper](../references/changes.md) before using the example. The check did not send a request.
+4. Substitute your own Python file. Fix errors, review dynamic calls and writes, and test behavior with fake responses. Exit code 2 means the review could not run. Check the source and the cache. See the [validation guide](../references/validation.md).
 
 ### Change a WLAN SSID safely
 

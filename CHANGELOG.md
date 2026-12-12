@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Building and reviewing integrations
+### Building and reviewing integrations (#59)
 
 - Add a Mist cookbook and guidance for choosing the Python client, optional SDK, direct HTTPS, Terraform or events.
 - Add scoped name resolution, configuration comparison, single-field changes, bounded jobs, atomic exports and fake HTTP sessions as reusable Python modules. When copying the CSV example, include `mist_resolver.py` and `mist_export.py`. Include `mist_changes.py` with the WLAN example. Both still use `mist_client.py`.
@@ -10,6 +10,7 @@
 
 ### Documentation
 
+- Verify the archive install, query commands and generated-tool review against `f62dd3c`. Show exit codes 0, 1 and 2 and the WLAN example's dynamic path. Refresh the test counts and security audit.
 - Verify the archive install and batch queries against `292c43f`. Clarify which scripts need a token, when rollback blocks a write, and which checks used cached data.
 
 ### Client and tooling

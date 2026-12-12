@@ -3,8 +3,8 @@
 **TL;DR:** This project is an assistant skill. `SKILL.md` tells the assistant what to do. Python scripts download and query the Mist OpenAPI export and check generated Python source. The examples include reusable helpers, three REST scripts and a local webhook receiver.
 
 <!-- wtfm:revision -->
-> Documents **v1.0.1** (`292c43f`) · Doc revision **3** · Updated 2026-12-11
-> Latest change: Separate REST client dependencies from the webhook receiver and record the verification scope.
+> Documents **v1.0.1** (`f62dd3c`) · Doc revision **4** · Updated 2026-12-11
+> Latest change: Verify the toolkit and archive install in a disposable clone.
 <!-- /wtfm:revision -->
 
 This guide is for people who change the project. For people who use it, see [usability.md](usability.md).
@@ -161,14 +161,15 @@ python -m venv .venv
 .venv/bin/python tools/check_secrets.py
 ```
 
-The earlier verification of revision `292c43f` used Python 3.10 and 3.13. A disposable clone on Python 3.13.16 produced the results below. The clone used cached packages and [cached dependency advisories](security-audit.md).
+The disposable clone of `f62dd3c` passed 38 checks on Python 3.13.16. The run installed the example and development requirements from cached packages with `uv pip install --offline`. It extracted a Git archive and checked the installed commands against cached Mist export `2610.1.0`. It also checked the expected errors for a missing cache, a missing token and a failed batch query.
 
 ```text
-189 passed, 45 subtests passed
+309 passed, 45 subtests passed
 All checks passed!
-34 files already formatted
 Tracked files and reachable Git history: no unexpected secret candidates
 ```
+
+The clone allowed loopback traffic only. The separate [dependency audit](security-audit.md#verification-scope) used the development checkout. Live downloads, update checks and tenant operations were outside the clone verification.
 
 `.github/workflows/ci.yml` runs the same checks on Python 3.10 and 3.13, plus `pytest` on Windows and macOS. Run the commands above before merging, even when the pull request shows no checks.
 

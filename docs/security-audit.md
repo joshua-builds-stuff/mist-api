@@ -1,10 +1,10 @@
 # Security audit data: mist-api
 
-**TL;DR:** The static scan flagged one synthetic URL in a test. The history scan found no unexpected secret candidates. Cached PyPI data showed no known vulnerabilities in the 36 packages checked.
+**TL;DR:** The static scan flagged one synthetic URL in a test. The history scan found no unexpected secret candidates. The development dependency audit reported no known vulnerabilities.
 
 <!-- wtfm:revision -->
-> Documents **v1.0.1** (`292c43f`) · Doc revision **1** · Updated 2026-12-11
-> Latest change: Record the static scan, reviewed fixture, and offline dependency audit.
+> Documents **v1.0.1** (`f62dd3c`) · Doc revision **2** · Updated 2026-12-11
+> Latest change: Refresh the test count, fixture location and dependency audit scope.
 <!-- /wtfm:revision -->
 
 These checks cover the source, tests, and installed packages. They do not assess a live Mist tenant.
@@ -19,10 +19,10 @@ These checks cover the source, tests, and installed packages. They do not assess
 
 | Check | Result |
 | --- | --- |
-| Text files scanned for secret-like strings (static scan) | 45 files, 1 finding (below) |
+| Text files scanned for secret-like strings (static scan) | 66 files, 1 finding (below) |
 | `python tools/check_secrets.py` (tracked files and reachable Git history) | `no unexpected secret candidates` |
 | `bandit -q -r scripts examples` | No issues reported |
-| Dependency audit | 36 installed distributions checked against cached PyPI responses. See [verification scope](#verification-scope). |
+| Dependency audit | The separate `pip-audit -r requirements-dev.txt` check reported no known vulnerabilities. See [verification scope](#verification-scope). |
 | Security policy (`SECURITY.md`) | Present |
 | GitHub Actions workflows reviewed | 1 (`ci.yml`): `permissions: contents: read`, actions pinned to commit SHAs |
 | Lockfiles | No lockfile. Dependencies are version ranges in `requirements-dev.txt` and `examples/requirements.txt` |
@@ -31,7 +31,7 @@ These checks cover the source, tests, and installed packages. They do not assess
 
 | Severity | Check | Location | Note |
 |---|---|---|---|
-| high | `secret-string:url-credentials` | `tests/test_examples.py:105` | The test uses a fake URL to check that `normalize_base_url` rejects embedded credentials. The history scanner exempts only this fixture line and detector. |
+| high | `secret-string:url-credentials` | `tests/test_examples.py:106` | The test uses a fake URL to check that `normalize_base_url` rejects embedded credentials. The history scanner exempts only this fixture line and detector. |
 
 ## Verification scope
 
@@ -39,15 +39,15 @@ These checks cover the source, tests, and installed packages. They do not assess
 flowchart LR
     S[Source and tests] --> A[Static checks and Bandit]
     G[Tracked files and Git history] --> B[Secret scan]
-    D[Installed packages] --> C[Dependency audit]
-    P[Cached PyPI responses] --> C
+    D[Development requirements] --> C[Dependency audit]
+    P[Package advisories] --> C
 ```
 
 *Each check covers a different input. Only the dependency audit relies on advisory data.*
 
-The disposable clone used Python 3.13.16 and allowed only loopback traffic. All 189 tests and 45 subtests passed. The query checks used cached Mist API export `2610.1.0`. The run skipped the live download, update check, and tenant requests.
+The disposable clone of `f62dd3c` used Python 3.13.16 with loopback traffic only. All 309 tests and 45 subtests passed. The command checks used cached Mist API export `2610.1.0`. The clone skipped the live download, update check and tenant requests.
 
-The online `pip-audit --local` check could not refresh PyPI data under this network restriction. An offline run used the `pip-audit` library with cached responses for each exact package name and version, including pip 26.3.1. The responses date from 02:19–03:44 UTC on 12 December 2026. They do not cover later advisories. Run `pip-audit -r requirements-dev.txt` with network access for a current result.
+The dependency audit ran separately in the development checkout. The static documentation scan flagged the synthetic URL above. The test confirms that the client rejects a URL with embedded credentials. The scan found no other matches. These checks cover the reviewed source and package versions. Repeat the dependency audit when dependencies change.
 
 ## Network access by the project
 
@@ -57,6 +57,8 @@ The online `pip-audit --local` check could not refresh PyPI data under this netw
 | `scripts/refresh_openapi.py` update check | `https://raw.githubusercontent.com` (`VERSION`, 64 bytes, no redirects) | After a successful download. `MIST_SKILL_UPDATE_CHECK=0` turns it off. |
 | `examples/mist_client.py` | Official Mist API hosts over HTTPS. Other hosts need `--allow-custom-base-url`. | When a REST script makes an authenticated request. The explicit token takes precedence over session and `.netrc` logins. |
 | `examples/webhook_receiver.py` | Listens on loopback. Other addresses need `--allow-non-loopback`. | Only when you run it. |
+
+The optional SDK example in the [implementation guide](../references/choosing-tools.md) uses its own transport. Mock the session constructor in offline tests. It can contact Mist before an explicit login call.
 
 ## Reporting a vulnerability
 

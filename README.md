@@ -5,11 +5,11 @@
 **TL;DR:** Install this repository as the `mist-api` skill for an Agent Skills-compatible assistant, run `python scripts/refresh_openapi.py` once to download Juniper's API reference into a local cache, then ask for Mist API explanations, scripts, or change plans. The assistant verifies endpoints before writing code, and live changes require explicit confirmation.
 
 <!-- wtfm:revision -->
-> Documents **v1.0.1** (`292c43f`) · Doc revision **7** · Updated 2026-12-11
-> Latest change: Check the installation offline and distinguish the four runnable scripts from the client module.
+> Documents **v1.0.1** (`f62dd3c`) · Doc revision **8** · Updated 2026-12-11
+> Latest change: Check for the offline validator and show its verified output.
 <!-- /wtfm:revision -->
 
-For the [unreleased features](CHANGELOG.md#unreleased), install the latest source and check both `query_spec.py batch --help` and `validate_tool.py --help`. The v1.0.1 archive predates these commands.
+For the [unreleased features](CHANGELOG.md#unreleased), install the latest source and check both `query_spec.py batch --help` and `validate_tool.py --help`. The `VERSION` file still reads `1.0.1`. Use the help output to check which commands your copy supports.
 
 This project is independent and is not affiliated with, endorsed by, or sponsored by Juniper Networks or Hewlett Packard Enterprise (HPE).
 
@@ -86,9 +86,10 @@ mkdir -p ~/.claude/skills/mist-api
 git -C mist-api archive HEAD | tar -x -C ~/.claude/skills/mist-api
 cd ~/.claude/skills/mist-api
 python scripts/query_spec.py --help
+python scripts/validate_tool.py --help
 ```
 
-Check that the help lists `batch` and that `python scripts/validate_tool.py --help` works. These steps need no network or token. For your first lookup, download the public API reference and search it.
+Check for `batch` in the query help and `--json` in the validator help. These steps need no network or token. For your first lookup, download the public API reference and search it.
 
 ```bash
 python scripts/refresh_openapi.py
@@ -240,7 +241,13 @@ Review the generated Python file from the skill directory. Try the included site
 
 ```bash
 python scripts/validate_tool.py examples/list_sites.py
-python scripts/validate_tool.py --json /absolute/path/to/generated.py
+python scripts/validate_tool.py --json examples/get_site_devices_to_csv.py
+```
+
+With cached export `2610.1.0`, the first command printed the line below. The second returned `[]`. Replace the example path with your Python file.
+
+```text
+No findings in supported static checks. Verify runtime behavior separately.
 ```
 
 The [reviewer](references/validation.md) checks recognizable requests, literal fields, pagination, credentials, retries and deprecated operations. Exit 0 means no findings in supported checks, 1 means review is needed and 2 means the check could not run. Review writes and dynamic code manually. Test behavior with fake responses before connecting to Mist.
