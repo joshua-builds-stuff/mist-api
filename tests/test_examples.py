@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -273,14 +274,14 @@ def test_csv_formula_injection_is_neutralized_and_type_status_are_exported(
 def test_atomic_writers_use_binary_mkstemp_so_windows_does_not_double_crlf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real_mkstemp = device_export.tempfile.mkstemp
+    real_mkstemp = tempfile.mkstemp
     text_modes: list[Any] = []
 
     def recording_mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
         text_modes.append(kwargs.get("text", False))
         return real_mkstemp(*args, **kwargs)
 
-    monkeypatch.setattr(device_export.tempfile, "mkstemp", recording_mkstemp)
+    monkeypatch.setattr(tempfile, "mkstemp", recording_mkstemp)
     output = tmp_path / "devices.csv"
     device_export.atomic_write_csv(output, [{"name": "a"}, {"name": "b"}], "site")
     wlan_update.atomic_write_private_json(tmp_path / "rollback.json", {"a": 1})

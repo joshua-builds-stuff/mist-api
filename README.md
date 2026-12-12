@@ -1,6 +1,6 @@
 # Unofficial API Integration Skill for Juniper Mist
 
-> Grounds an AI coding assistant's Juniper Mist API work in the official OpenAPI specification and tested, safety-first example scripts.
+> Build Juniper Mist integrations with an AI coding assistant, the official OpenAPI specification, composable Python helpers and offline checks.
 
 **TL;DR:** Install this repository as the `mist-api` skill for an Agent Skills-compatible assistant, run `python scripts/refresh_openapi.py` once to download Juniper's API reference into a local cache, then ask for Mist API explanations, scripts, or change plans. The assistant verifies endpoints before writing code, and live changes require explicit confirmation.
 
@@ -9,7 +9,7 @@
 > Latest change: Check the installation offline and distinguish the four runnable scripts from the client module.
 <!-- /wtfm:revision -->
 
-The [unreleased features](CHANGELOG.md#unreleased), including `batch`, require the source revision above or a later copy. Check the command list after installation.
+For the [unreleased features](CHANGELOG.md#unreleased), install the latest source and check both `query_spec.py batch --help` and `validate_tool.py --help`. The v1.0.1 archive predates these commands.
 
 This project is independent and is not affiliated with, endorsed by, or sponsored by Juniper Networks or Hewlett Packard Enterprise (HPE).
 
@@ -18,6 +18,7 @@ This project is independent and is not affiliated with, endorsed by, or sponsore
 - [Install](#install)
 - [Usage](#usage)
   - [When each support script is engaged](#when-each-support-script-is-engaged)
+- [Build and validate a tool](#build-and-validate-a-tool)
 - [Examples](#examples)
 - [Configuration](#configuration)
 - [Safety rules built into the skill](#safety-rules-built-into-the-skill)
@@ -39,6 +40,7 @@ flowchart TD
     E --> F[One query or a batch<br>of up to 20 queries]
     F --> G[The assistant reads the relevant<br>example or reference file]
     G --> H[Explanation, code,<br>or change plan]
+    H -->|Generated Python| I[Review source against the cache<br>and test with fake responses]
 ```
 
 *The assistant uses a cached export to look up endpoints and fields.*
@@ -73,7 +75,7 @@ $ python scripts/query_spec.py schema wlan --property ssid --max-depth 1
 }
 ```
 
-The scripts under `scripts/` inspect API documentation only. They do not connect to a Mist tenant or change its configuration.
+The scripts under `scripts/` inspect API documentation and generated Python source. They do not connect to a Mist tenant or change its configuration.
 
 ## Quickstart
 
@@ -86,7 +88,7 @@ cd ~/.claude/skills/mist-api
 python scripts/query_spec.py --help
 ```
 
-Check that the help lists `batch`. This step needs no network or token. For your first lookup, download the public API reference and search it.
+Check that the help lists `batch` and that `python scripts/validate_tool.py --help` works. These steps need no network or token. For your first lookup, download the public API reference and search it.
 
 ```bash
 python scripts/refresh_openapi.py
@@ -219,9 +221,33 @@ Output is deliberately bounded with `--limit`, `--max-depth`, and `--max-chars`.
 
 Reference files are loaded only when their topic applies: implementation patterns for REST code, safety guidance for writes, event integration guidance for webhooks or WebSockets, and Terraform guidance for declarative workflows.
 
+## Build and validate a tool
+
+Start with the [implementation guide](references/choosing-tools.md) to choose the bundled client, optional Python SDK, direct HTTPS, Terraform, webhooks or WebSockets. The [Mist cookbook](references/cookbook.md) shows how to trace effective WLAN settings, map dependencies between organizations, track asynchronous claims and select writable fields.
+
+Copy only the Python modules your tool uses from `examples/` and include their dependencies. The [helper examples](references/helpers.md) run on synthetic data.
+
+| Building block | Use it for |
+| --- | --- |
+| [mist_resolver](examples/mist_resolver.py) | Find an organization, site, device or WLAN template by an unambiguous name. |
+| [mist_config](references/config.md) | Compare selected fields and trace values and enable flags across known layers. |
+| [mist_changes](references/changes.md) | Preview, verify and reverse a supported single-field change. |
+| [mist_bulk](references/helpers.md#bound-a-batch-and-publish-a-complete-report) | Limit independent jobs, pace their starts and report partial failures. |
+| [mist_export](examples/mist_export.py) | Publish complete CSV and JSON files atomically. |
+| [mist_testing](references/helpers.md#resolve-one-target-and-test-it-offline) | Supply synthetic HTTP responses and inspect requests without a network connection. |
+
+Review the generated Python file from the skill directory. Try the included site listing first. This uses the cached export and never runs the input file.
+
+```bash
+python scripts/validate_tool.py examples/list_sites.py
+python scripts/validate_tool.py --json /absolute/path/to/generated.py
+```
+
+The [reviewer](references/validation.md) checks recognizable requests, literal fields, pagination, credentials, retries and deprecated operations. Exit 0 means no findings in supported checks, 1 means review is needed and 2 means the check could not run. Review writes and dynamic code manually. Test behavior with fake responses before connecting to Mist.
+
 ## Examples
 
-The four runnable scripts support `--help`. The three REST scripts need a Mist API token. The local webhook receiver uses a shared secret. Import `mist_client.py` from REST code.
+The four runnable scripts support `--help`. The three REST scripts need a Mist API token. The local webhook receiver uses a shared secret. All REST examples import `mist_client.py`. The CSV example also needs `mist_resolver.py` and `mist_export.py`. The WLAN example also needs `mist_changes.py`.
 
 - `examples/mist_client.py` checks the HTTPS destination, gives the explicit token precedence over session and `.netrc` authentication, and handles timeouts, retries, pagination, and safe errors. It accepts JSON objects or arrays and caps each decoded success response at 16 MiB by default. See [client settings and limits](references/implementation-patterns.md).
 - `examples/list_sites.py` is used as the starting pattern for listing every site in an organization.
@@ -293,9 +319,9 @@ mist-api/
   CHANGELOG.md             User-facing revisions
   VERSION                  Skill version used by the update notice
   agents/openai.yaml       Skill information for compatible assistants
-  scripts/                 OpenAPI download and lookup utilities
+  scripts/                 OpenAPI lookup and Python source review
   references/              Detailed procedures and troubleshooting notes
-  examples/                Reusable Python examples
+  examples/                Python helpers and runnable examples
   docs/                    Implementation, usability, and security-audit guides
   tests/                   Automated checks for this project
   tools/                   Secret scanner

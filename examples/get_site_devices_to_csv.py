@@ -9,56 +9,20 @@ temporary file and atomically moved into place only after the export succeeds.
 from __future__ import annotations
 
 import argparse
-import csv
 import logging
 import os
 import sys
-import tempfile
 from collections.abc import Iterable, Mapping
-from pathlib import Path
 from typing import Any
 
 from mist_client import DEFAULT_BASE_URL, MistAPIError, MistClient, api_path_segment
 
+from mist_export import FORMULA_PREFIXES as FORMULA_PREFIXES, safe_csv_cell
+from mist_export import atomic_write_csv as _write_csv
+from mist_resolver import find_site_id as find_site_id
+
 logger = logging.getLogger("mist-devices-export")
 FIELDNAMES = ["name", "hostname", "serial", "model", "type", "status", "site_id"]
-FORMULA_PREFIXES = frozenset({"=", "+", "-", "@"})
-
-
-def find_site_id(client: MistClient, org_id: str, site_name: str) -> str:
-    """Resolve one site name, rejecting ambiguous case-insensitive matches."""
-
-    target = site_name.strip().casefold()
-    sites_path = f"/orgs/{api_path_segment(org_id)}/sites"
-    matches = [
-        site
-        for site in client.paginate(sites_path)
-        if str(site.get("name") or "").strip().casefold() == target
-    ]
-    if not matches:
-        raise ValueError(f"Site not found: {site_name}")
-    if len(matches) > 1:
-        raise ValueError(
-            f"Site name is ambiguous ({len(matches)} case-insensitive matches): {site_name}"
-        )
-    site_id = matches[0].get("id")
-    if not isinstance(site_id, str) or not site_id:
-        raise MistAPIError("Matched site did not contain a valid id")
-    return site_id
-
-
-def safe_csv_cell(value: Any) -> str:
-    """Neutralize values that spreadsheet programs may interpret as formulas."""
-
-    if value is None:
-        return ""
-    text = str(value)
-    candidate = text.lstrip(" \t\r\n")
-    if (candidate and candidate[0] in FORMULA_PREFIXES) or text.startswith(
-        ("\t", "\r", "\n")
-    ):
-        return f"'{text}"
-    return text
 
 
 def device_csv_row(device: Mapping[str, Any], site_id: str) -> dict[str, str]:
@@ -81,34 +45,8 @@ def atomic_write_csv(
 ) -> int:
     """Write CSV completely, fsync it, then atomically replace the destination."""
 
-    destination = Path(output)
-    parent = destination.parent
-    if not parent.is_dir():
-        raise ValueError(f"Output directory does not exist: {parent}")
-
-    fd, temporary_name = tempfile.mkstemp(
-        dir=parent,
-        prefix=f".{destination.name}.",
-        suffix=".tmp",
-    )
-    count = 0
-    try:
-        with os.fdopen(fd, "w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=FIELDNAMES)
-            writer.writeheader()
-            for device in devices:
-                writer.writerow(device_csv_row(device, site_id))
-                count += 1
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary_name, destination)
-    except BaseException:
-        try:
-            os.unlink(temporary_name)
-        except FileNotFoundError:
-            pass
-        raise
-    return count
+    rows = (device_csv_row(device, site_id) for device in devices)
+    return _write_csv(output, rows, fieldnames=FIELDNAMES)
 
 
 def parse_args() -> argparse.Namespace:
