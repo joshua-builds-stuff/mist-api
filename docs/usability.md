@@ -2,8 +2,10 @@
 
 **TL;DR:** Install the skill in your assistant's skills folder. Run `python scripts/refresh_openapi.py` one time. Then ask your assistant for Mist API help. It checks the real API reference before it writes code, and it asks before it changes anything in your organization.
 
-> Documents **v1.0.1** (`d46dafd`) · Doc revision **1** · Updated 2026-11-18
-> Latest change: First version of this guide.
+<!-- wtfm:revision -->
+> Documents **v1.0.1** (`292c43f`) · Doc revision **2** · Updated 2026-12-11
+> Latest change: Show batch results, response limits, and the rollback check before WLAN changes.
+<!-- /wtfm:revision -->
 
 This guide is for people who use the skill. For people who change it, see [implementation.md](implementation.md).
 
@@ -34,14 +36,15 @@ flowchart LR
 | An assistant that supports Agent Skills (for example, Claude Code) | It loads `SKILL.md`. |
 | Python 3.10 or newer | Runs the scripts and examples. Use `python`, `python3`, or `py -3`. |
 | Internet access to `networkingdocs.hpe.com` | The first download of the API reference. |
-| A Mist API token (only for the examples) | The examples read it from `MIST_API_TOKEN`. Use the lowest privilege that does the job. |
+| A Mist API token for REST examples | Set `MIST_API_TOKEN` with the least privilege needed. |
+| A shared secret for the local webhook receiver | Set `WEBHOOK_SHARED_SECRET` to verify incoming webhook signatures. |
 
 The documentation tools need no token and do not connect to your Mist organization.
 
 ## Getting started
 
-1. Get the source. Clone the repository or download a tagged release archive.
-2. Copy the tracked files into your skills folder:
+1. Start in the parent directory of a Git clone named `mist-api`. For a downloaded source archive, follow the [archive installation instructions](../README.md#install-the-skill) and continue at step 3.
+2. Copy the tracked files into your skills folder.
 
    ```bash
    mkdir -p ~/.claude/skills/mist-api
@@ -49,21 +52,30 @@ The documentation tools need no token and do not connect to your Mist organizati
    ```
 
    Result: `~/.claude/skills/mist-api/SKILL.md` exists. For one project only, use `.claude/skills/mist-api` in that project.
-3. Go to the skill folder and download the API reference:
+3. Open the installed folder and check the command list.
+
+   ```bash
+   cd ~/.claude/skills/mist-api
+   python scripts/query_spec.py --help
+   ```
+
+   Check for `batch` in the help output. Older copies can show the same `VERSION` without this command. If it is missing, install the latest source from `main`.
+
+4. Download the API reference. This step needs internet access.
 
    ```bash
    python scripts/refresh_openapi.py
    ```
 
-   Result:
+   The download message includes the export version and cache path.
 
    ```text
-   Mist OpenAPI refreshed: version 2610.1.0 at <your cache folder>/mist-api-openapi31.json
+   Mist OpenAPI refreshed: version <version> at <your cache folder>/mist-api-openapi31.json
    ```
 
-4. Ask your assistant a Mist question, for example: "Which endpoint lists the WLANs in my org?"
+5. Ask your assistant “Which endpoint lists the WLANs in my org?”
 
-The version number changes when Juniper publishes a new API reference.
+The lookup examples below use cached export `2610.1.0`. This verification run skipped the live download and update check.
 
 ## Task guides
 
@@ -159,16 +171,32 @@ Your assistant runs these steps for you. You can also run them yourself.
 
 Other commands: `info` (version, regional clouds, auth schemes), `operation` (expanded request and response), `tags`, and `tag NAME` (endpoints in a group). [references/openapi.md](../references/openapi.md) explains every output format.
 
+### Look up an endpoint and a field together
+
+1. Run both queries from the skill folder. The tool reads the export once.
+
+   ```bash
+   python scripts/query_spec.py batch find wlans --limit 5 --next schema wlan --property ssid
+   ```
+
+2. Read the JSON array in order. The first item is the search text. The second item contains `_meta` and `data`. In this export, `data.required` is `true` and `data.schema.type` is `string`.
+
+Use up to 20 queries. Each has a separate output limit. If a query fails, the command exits with code 2 and prints no partial results. For example, a missing field in the second query produced this error.
+
+```text
+error: batch query 2: Schema 'wlan' has no property named 'missing_field'
+```
+
 ### Run an example script
 
-1. Install the example dependency:
+1. For the REST examples, activate a Python virtual environment in the skill folder and install Requests.
 
    ```bash
    python -m pip install -r examples/requirements.txt
    ```
 
-2. Set your token in the environment. Do not paste it into chat or a file in the repository.
-3. Go to `examples/` and run the example. For example, `python list_sites.py --org-id ORG_ID`.
+2. Set `MIST_API_TOKEN` for REST requests. Keep the token out of chat and project files. The webhook receiver needs only `WEBHOOK_SHARED_SECRET` and the Python standard library.
+3. Go to `examples/`. To list sites, replace `ORG_ID` with the organization ID and run `python list_sites.py --org-id ORG_ID`.
 
    Without a token, the example stops before it sends a request (exit code 1):
 
@@ -183,7 +211,7 @@ Other commands: `info` (version, regional clouds, auth schemes), `operation` (ex
 | `update_wlan_stub.py` | Previews, applies, or rolls back one WLAN SSID change. | Only with `--apply --confirm-target SITE_ID/WLAN_ID` |
 | `webhook_receiver.py` | Receives and verifies Mist webhooks on your computer. | No |
 
-Every example has `--help`.
+Run any of these four scripts with `--help` to see its options. The shared module `mist_client.py` provides the REST client.
 
 ### Change a WLAN SSID safely
 
@@ -197,14 +225,15 @@ These steps were not run against a live tenant for this guide. They follow the c
 
    The preview prints `Target:`, `Current SSID:`, `Proposed SSID:`, and the `PUT` body, then `Dry run complete; no changes applied.`
 2. Read the preview. Make sure the site, WLAN, and new name are correct.
-3. Apply the change with the exact target:
+3. Check that the original and proposed names each contain 1–32 UTF-8 bytes and no ASCII control characters. An invalid original name blocks the write because rollback could not restore it.
+4. Apply the change with the exact target.
 
    ```bash
    python update_wlan_stub.py --site-id SITE_ID --wlan-id WLAN_ID --new-ssid "New name" --apply --confirm-target SITE_ID/WLAN_ID
    ```
 
    Result: one `PUT`, a read-back, and `wlan_rollback.json` when the change is confirmed.
-4. To undo, preview the rollback first, then apply it:
+5. To undo, preview the rollback first. Apply it only after checking the target.
 
    ```bash
    python update_wlan_stub.py --rollback wlan_rollback.json
@@ -222,11 +251,13 @@ If the result is "Write outcome is unknown", do not run the change again. Check 
 | `redirect blocked: downloads must remain on https://www.juniper.net` | You have version 1.0.0. Juniper moved the API reference to `networkingdocs.hpe.com`. | Update the skill to 1.0.1 or later, then run `python scripts/refresh_openapi.py`. |
 | `ERROR: no valid cached Mist OpenAPI document at ...` | No download yet, or the cache file is damaged. | Run `python scripts/refresh_openapi.py`. |
 | `Set MIST_API_TOKEN in your environment.` | The example has no token. | Set `MIST_API_TOKEN` in your shell, then run again. |
+| `Mist API response exceeds the configured size limit` | A decoded response exceeded the client limit (16 MiB by default). | For a list, reduce the page size. After a write, read back the target before trying again. See [client limits](../references/implementation-patterns.md). |
+| `Write blocked: current SSID cannot be restored by rollback` | The current name fails the rollback checks. | Inspect the live name and plan how to restore it before changing the WLAN. |
 | A query result ends with `... [output truncated at N characters]` | The answer is larger than `--max-chars`. | Use a narrower query, such as `schema NAME --property FIELD`, or raise `--max-chars` (500 to 50000). |
 
 ## Compatibility
 
-- Python 3.10 or newer. The checks passed on Python 3.13 for this revision. CI is set up to test 3.10 and 3.13 on Linux, and 3.13 on Windows and macOS.
+- Python 3.10 or newer. The disposable clone passed the tests on Python 3.13.16. CI is set up to test 3.10 and 3.13 on Linux, and 3.13 on Windows and macOS.
 - Windows, macOS, and Linux each have a default cache folder. `MIST_OPENAPI_PATH` sets another absolute path.
 - The skill works with any assistant that reads Agent Skills folders. The install steps above use the Claude Code folder.
 

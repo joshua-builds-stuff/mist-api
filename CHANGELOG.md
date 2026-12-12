@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Documentation
+
+- Verify the archive install and batch queries against `292c43f`. Clarify which scripts need a token, when rollback blocks a write, and which checks used cached data.
+
+### Client and tooling
+
 - The REST examples use explicit token authentication even when Requests finds other credentials in `.netrc` or the session. They limit decoded success responses to 16 MiB by default. Set `MistClient(max_response_bytes=...)` to choose a limit from 1 byte through 64 MiB.
 - The WLAN example blocks a write if the current SSID would fail rollback validation. Dry runs still show the preview.
 - Webhook test servers listen only on loopback.
