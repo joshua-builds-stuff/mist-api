@@ -1,6 +1,6 @@
 # Implementation guide
 
-**TL;DR:** This project is an assistant skill. `SKILL.md` tells the assistant what to do. Three Python scripts download and query Juniper's Mist OpenAPI file. The examples include three REST scripts, their shared client, and a local webhook receiver.
+**TL;DR:** This project is an assistant skill. `SKILL.md` tells the assistant what to do. Python scripts download and query the Mist OpenAPI export and check generated Python source. The examples include reusable helpers, three REST scripts and a local webhook receiver.
 
 <!-- wtfm:revision -->
 > Documents **v1.0.1** (`292c43f`) · Doc revision **3** · Updated 2026-12-11
@@ -11,7 +11,7 @@ This guide is for people who change the project. For people who use it, see [usa
 
 ## Overview
 
-The skill helps an AI coding assistant work with the Juniper Mist API. The assistant does not guess endpoint details. It queries a local copy of the official OpenAPI file and reads tested example code. The scripts only read API documentation. The examples connect to a Mist organization only when a person runs them with a token.
+The skill helps an AI coding assistant work with the Juniper Mist API. The assistant does not guess endpoint details. It queries a local copy of the official OpenAPI file and reads tested example code. The documentation and source review commands do not send tenant requests. The examples connect to a Mist organization only when a person runs them with a token.
 
 ## Architecture
 
@@ -19,6 +19,9 @@ The skill helps an AI coding assistant work with the Juniper Mist API. The assis
 flowchart LR
     SK[SKILL.md<br>workflow and rules] --> RO[scripts/refresh_openapi.py]
     SK --> QS[scripts/query_spec.py]
+    SK --> VT[scripts/validate_tool.py]
+    VT --> QS
+    VT --> RS[scripts/request_schema.py]
     SK --> REF[references/*.md]
     SK --> EX[REST examples]
     SK --> WH[webhook_receiver.py]
@@ -38,8 +41,10 @@ flowchart LR
 | `references/` | Detailed guides. The assistant loads one only when its topic applies. |
 | `scripts/refresh_openapi.py` | Downloads, validates, and caches the OpenAPI file. Also runs an optional update check. |
 | `scripts/query_spec.py` | Prints small, bounded parts of the cached OpenAPI file. |
+| `scripts/validate_tool.py`, `scripts/request_schema.py` | Static Python request review with the same cached export and local reference resolution. |
 | `scripts/spec_cache.py` | Shared helper: cache location, size limit, and document validation. |
 | `examples/mist_client.py` | Shared REST client: host checks, token handling, retries, and pagination. |
+| `examples/mist_*.py` | [Name resolution, batch processing, exports and HTTP fixtures](../references/helpers.md), [configuration comparison](../references/config.md) and [single-field changes](../references/changes.md). |
 | `examples/list_sites.py`, `get_site_devices_to_csv.py`, `update_wlan_stub.py` | REST scripts that import `mist_client.py`. |
 | `examples/webhook_receiver.py` | Standalone local HTTP receiver that verifies signed webhook bodies. |
 | `tools/check_secrets.py` | Scans tracked files and Git history for secrets. |
@@ -50,9 +55,9 @@ flowchart LR
 | Path | Contents |
 | --- | --- |
 | `SKILL.md` | Skill entry point. The `name: mist-api` front matter is the skill ID. |
-| `scripts/` | OpenAPI download and query tools. Standard library only. |
+| `scripts/` | OpenAPI download, query and generated source review. Standard library only. |
 | `examples/` | The REST scripts use `requests`. The webhook receiver uses only the standard library. |
-| `references/` | `openapi.md`, `implementation-patterns.md`, `safety-and-troubleshooting.md`, `event-integrations.md`, `terraform.md`. |
+| `references/` | Task-specific guidance, including the [cookbook](../references/cookbook.md) and [implementation choices](../references/choosing-tools.md). |
 | `tests/` | `pytest` suite. Uses fake clients, fake openers, and local servers. No live tenant. |
 | `tools/` | `check_secrets.py`. |
 | `docs/` | This guide, the usability guide, and the security audit. |
@@ -93,7 +98,13 @@ sequenceDiagram
 
 For oversized JSON, the renderer searches for the shortest sequence of reductions that fits. It reuses partially shortened trees until the first entry removal. It then calculates omission counts from that saved tree for each trial. See [the reduction order and examples](../references/openapi.md).
 
+### Generated source review
+
+`validate_tool.py` parses Python syntax without executing the file. The visitor matches literal methods and paths against the cached export and checks merged operation parameters. `request_schema.py` follows local schema references with depth and work limits. A manual review finding is expected for writes, dynamic inputs or unsupported client patterns. See [review scope and exit codes](../references/validation.md).
+
 ### REST examples
+
+The device export uses `mist_resolver` and `mist_export`. The WLAN script adapts `mist_changes.FieldChange` to retain its CLI confirmation format and existing recovery records. Keep imported modules together when distributing an example.
 
 `MistClient` validates the base URL before constructing its token authentication handler. Explicit Requests authentication takes precedence over session credentials and `.netrc`. A response hook blocks redirects and buffers successful responses up to `max_response_bytes` (16 MiB by default) after decompression. To preserve `.content`, `.json()`, and repeatable iteration, the hook populates Requests' private `_content` cache. Recheck these behaviors when upgrading Requests.
 
@@ -150,7 +161,7 @@ python -m venv .venv
 .venv/bin/python tools/check_secrets.py
 ```
 
-The development checkout passed the tests on Python 3.10 and 3.13. A disposable clone on Python 3.13.16 produced the results below. The clone used cached packages and [cached dependency advisories](security-audit.md).
+The earlier verification of revision `292c43f` used Python 3.10 and 3.13. A disposable clone on Python 3.13.16 produced the results below. The clone used cached packages and [cached dependency advisories](security-audit.md).
 
 ```text
 189 passed, 45 subtests passed

@@ -211,7 +211,9 @@ error: batch query 2: Schema 'wlan' has no property named 'missing_field'
 | `update_wlan_stub.py` | Previews, applies, or rolls back one WLAN SSID change. | Only with `--apply --confirm-target SITE_ID/WLAN_ID` |
 | `webhook_receiver.py` | Receives and verifies Mist webhooks on your computer. | No |
 
-Run any of these four scripts with `--help` to see its options. The shared module `mist_client.py` provides the REST client.
+Run any of these four scripts with `--help` to see its options. The shared module `mist_client.py` provides the REST client. When copying the CSV example, include `mist_resolver.py` and `mist_export.py`. The WLAN example also imports `mist_changes.py`.
+
+For a new tool, choose an [implementation](../references/choosing-tools.md), then try the [offline helper examples](../references/helpers.md). From the skill directory run `python scripts/validate_tool.py examples/list_sites.py` to check a known example against the cached export. Substitute your own Python file to review its requests. The [validation guide](../references/validation.md) explains each review step and how to interpret findings.
 
 ### Change a WLAN SSID safely
 
