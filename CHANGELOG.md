@@ -1,5 +1,13 @@
 # Revision history
 
+## Unreleased
+
+- The REST examples use explicit token authentication even when Requests finds other credentials in `.netrc` or the session. They limit decoded success responses to 16 MiB by default. Set `MistClient(max_response_bytes=...)` to choose a limit from 1 byte through 64 MiB.
+- The WLAN example blocks a write if the current SSID would fail rollback validation. Dry runs still show the preview.
+- Webhook test servers listen only on loopback.
+- `query_spec.py batch` runs up to 20 queries against one parsed export. Oversized JSON results reuse earlier reductions while searching for a result that fits.
+- The secret scanner reads historical blobs in Git batches and verifies each object's identity and size before scanning.
+
 ## 2026-11-18 — minor
 
 Point the skill at the new home of the Mist API documentation. `VERSION` stays 1.0.1. No script, API, or security-facing behavior change.

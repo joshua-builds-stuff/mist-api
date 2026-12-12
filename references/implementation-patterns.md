@@ -9,11 +9,15 @@ Use `examples/mist_client.py` as the reference implementation for generated Pyth
 - Validate HTTPS and the destination hostname before constructing an authorization header.
 - Keep tokens in environment variables; never include them in exceptions or logs.
 - Reuse a `requests.Session` for connection pooling.
+- Pass explicit token authentication on every request. A matching `.netrc` entry or session login must never override the selected token. The client keeps environment proxy and CA settings intact.
+- Bound decoded response bytes before parsing JSON. `MistClient` defaults to 16 MiB per successful response. Set `max_response_bytes` to an integer from 1 through 67,108,864. For a large list, try a smaller page size first.
 - Set a finite connect/read timeout.
 - Retry connection failures, HTTP 429, and transient 5xx responses only for safe reads by default.
 - Bound exponential backoff, add jitter, and cap `Retry-After` values.
 - Do not automatically retry POST, PUT, PATCH, or DELETE unless current API evidence proves replay safety.
 - Raise errors containing status, not response bodies or secret-bearing payloads.
+
+The client closes oversized responses and raises `MistAPIError`. A write may already have taken effect when its response exceeds the limit. Read back the target before considering another write.
 
 ## JSON request bodies
 

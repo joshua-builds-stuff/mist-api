@@ -4,8 +4,8 @@
 
 **TL;DR:** Install this repository as the `mist-api` skill for an Agent Skills-compatible assistant, run `python scripts/refresh_openapi.py` once to download Juniper's API reference into a local cache, then ask for Mist API explanations, scripts, or change plans. The assistant verifies endpoints before writing code, and live changes require explicit confirmation.
 
-> Documents **v1.0.1** (`c585ac2`) · Doc revision **5** · Updated 2026-11-18
-> Latest change: The official Mist API documentation moved to `networkingdocs.hpe.com`; the skill and docs now point there.
+> Unreleased changes since **v1.0.1** · Doc revision **6** · Updated 2026-12-11
+> This revision adds batch queries, explicit token authentication, response size limits, and a WLAN rollback check.
 
 This project is independent and is not affiliated with, endorsed by, or sponsored by Juniper Networks or Hewlett Packard Enterprise (HPE).
 
@@ -171,7 +171,7 @@ It is automatically imported by both `refresh_openapi.py` and `query_spec.py` to
 
 #### `scripts/query_spec.py`
 
-This script is engaged after a valid specification is available. It retrieves a small, relevant section instead of loading the entire document.
+The script loads and validates the local specification, then prints only the requested section.
 
 The usual command flow is:
 
@@ -192,6 +192,12 @@ python scripts/query_spec.py operation GET "/api/v1/orgs/{org_id}/wlans" --max-d
 python scripts/query_spec.py schema wlan --property ssid --max-depth 1
 ```
 
+When you know several queries up front, use `batch` to load the specification once. Separate up to 20 queries with `--next`. The command returns one JSON array in request order.
+
+```bash
+python scripts/query_spec.py batch find wlans --limit 5 --next schema wlan --property ssid
+```
+
 Output is deliberately bounded with `--limit`, `--max-depth`, and `--max-chars`. This keeps searches focused and prevents the full API specification from being placed into the assistant's context. Oversized results are trimmed in stages while staying valid and keeping the root schema visible. [references/openapi.md](references/openapi.md) describes the exact label formats, the trim order, and the `schema --property` JSON for composed models.
 
 Reference files are loaded only when their topic applies: implementation patterns for REST code, safety guidance for writes, event integration guidance for webhooks or WebSockets, and Terraform guidance for declarative workflows.
@@ -200,7 +206,7 @@ Reference files are loaded only when their topic applies: implementation pattern
 
 The assistant reads the closest matching example before creating REST code. These examples connect to a Mist tenant only when a user deliberately runs them with the required credentials and arguments. Every example has `--help`.
 
-- `examples/mist_client.py` is the shared API client used by the REST examples. It handles token attachment, approved HTTPS hosts, timeouts, bounded retries, pagination, and safe errors. It is imported by other examples rather than normally run by itself. Request bodies may be JSON objects or arrays; other value types are rejected before any request is sent. Details are in [references/implementation-patterns.md](references/implementation-patterns.md).
+- `examples/mist_client.py` checks the HTTPS destination, gives the explicit token precedence over session and `.netrc` authentication, and handles timeouts, retries, pagination, and safe errors. It accepts JSON objects or arrays and caps each decoded success response at 16 MiB by default. See [client settings and limits](references/implementation-patterns.md).
 - `examples/list_sites.py` is used as the starting pattern for listing every site in an organization.
 - `examples/get_site_devices_to_csv.py` is used for resolving a site and exporting its device statistics to CSV.
 - `examples/update_wlan_stub.py` is used for previewing, applying, verifying, or rolling back one WLAN SSID change. It remains read-only unless `--apply` and the matching confirmation target are supplied, verifies uncertain outcomes without retrying the write, and keeps uncertain-recovery information separate from confirmed rollback. The file format and failure cases are in [references/safety-and-troubleshooting.md](references/safety-and-troubleshooting.md).

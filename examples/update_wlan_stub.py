@@ -250,6 +250,15 @@ def apply_ssid_change(
             "Rollback blocked: current SSID no longer matches the state recorded after apply"
         )
 
+    if apply:
+        # Use the same rules as load_rollback_record before changing the WLAN.
+        try:
+            validate_ssid(current_ssid)
+        except ValueError:
+            raise WlanUpdateError(
+                "Write blocked: current SSID cannot be restored by rollback"
+            ) from None
+
     print_change_preview(site_id, wlan_id, current_ssid, desired_ssid)
     if current_ssid == desired_ssid:
         print("No change is needed.")

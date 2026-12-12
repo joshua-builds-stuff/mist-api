@@ -47,6 +47,7 @@ python scripts/query_spec.py tag "Sites Devices"
 ```
 
 - `find` discovers candidates; `show` is the concise one-operation view; use `operation` only when expanded request/response properties are needed.
+- When several small queries are known in advance, use `python scripts/query_spec.py batch find wlans --limit 5 --next schema wlan --property ssid` to share one parsed export. Each item in the JSON array retains its own output limit.
 - `show` names component schemas, including inside composition and array items (`allOf[wlan]`, `array[site]`); pass that name to `schema` when fields matter.
 - A `show` parameter line labels a `$ref` with the component name, type, and `enum[...]`/`const=`. Use those printed values; do not invent path or query values.
 - Prefer `schema NAME --property FIELD` for one known field. A flat `required`/`schema` answer applies to the whole object, including after `allOf` merging; when `oneOf`/`anyOf` variants differ, read each entry under `variants` plus the `absentFrom` labels.
@@ -61,7 +62,7 @@ Spec paths include `/api/v1`; the request helpers' base URL already ends in `/ap
 3. Verify the operation, effective authentication, deprecation state, pagination, and relevant schemas.
 4. Check whether relevant features are enabled and applicable before interpreting their configured values. Stored or default values alone do not mean a feature is active. For example, evaluate WLAN bandwidth limits alongside their matching `*_enabled` flags. When applying a change, verify any required enable flags and confirm the resulting effective state.
 5. Give the smallest practical request or implementation.
-6. Include timeouts, bounded retries, pagination, and secret-safe errors where relevant.
+6. Include timeouts, bounded retries, decoded response limits, pagination, and secret-safe errors where relevant. Use explicit token authentication so session defaults and `.netrc` cannot override it.
 7. For a proposed write: read current state, keep only the fields needed to undo it, show the intended change, re-check for concurrent changes, apply narrowly, verify the exact result. Publish or replace a rollback record only after a read-back confirms the change, or when the write succeeded but verification could not be completed. A 5xx, HTTP 408, redirect, or transport failure is uncertain, not rejected: verify without retrying the write; if verification also fails, save separate private pending recovery without replacing confirmed rollback. Keep the previous record when a rejected write did not apply.
 8. Test one low-impact object before bulk rollout and bound the affected object set.
 

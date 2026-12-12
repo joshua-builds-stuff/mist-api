@@ -7,6 +7,7 @@ Examples:
     python scripts/query_spec.py show GET /api/v1/orgs/{org_id}/wlans
     python scripts/query_spec.py operation GET /api/v1/orgs/{org_id}/wlans
     python scripts/query_spec.py schema Wlan
+    python scripts/query_spec.py batch find wlans --next schema wlan --property ssid
 
 Use ``--spec`` before the command to select a particular OpenAPI JSON file.
 Without it, the shared spec cache resolver honors ``MIST_OPENAPI_PATH`` and
@@ -47,6 +48,7 @@ DEFAULT_LIMIT = 20
 DEFAULT_MAX_CHARS = 6_000
 MIN_MAX_CHARS = 500
 MAX_MAX_CHARS = 50_000
+MAX_BATCH_QUERIES = 20
 MAX_REF_SUMMARY_DEPTH = 4
 MAX_REF_SUMMARY_BRANCHES = 5
 MAX_EXPANSION_NODES = 2_500
@@ -1310,7 +1312,7 @@ def _render_json(
             "truncated": bool(reasons),
             "reasons": reasons,
         },
-        "data": copy.deepcopy(data),
+        "data": data,
     }
 
     def render() -> str:
@@ -1325,27 +1327,30 @@ def _render_json(
     envelope["_meta"]["truncated"] = True
     envelope["_meta"]["reasons"] = reasons
 
-    original = envelope["data"]
-    steps = _reduction_steps(original)
-
-    def fits(count: int) -> bool:
-        envelope["data"] = _apply_reduction_steps(original, steps[:count])
-        return len(render()) + 1 <= max_chars
-
-    # Binary search for the shortest prefix of the plan that fits. ``high``
-    # always refers to a prefix that fits, so the result is always in budget.
-    if fits(len(steps)):
-        low, high = 0, len(steps)
-        while low < high:
-            middle = (low + high) // 2
-            if fits(middle):
-                high = middle
-            else:
-                low = middle + 1
-        envelope["data"] = _apply_reduction_steps(original, steps[:high])
-    else:
-        envelope["data"] = {"x-query-truncated": "output-character-budget"}
-
+    steps = _reduction_steps(data)
+    # Reuse the already shortened tree when a trial is still too large.
+    # After a drop the omission markers must be counted from scratch.
+    first_drop = next(
+        (i for i, step in enumerate(steps) if step[0] == "drop"), len(steps)
+    )
+    base, applied = data, 0
+    best = None
+    low, high = 1, len(steps)
+    while low <= high:
+        middle = (low + high) // 2
+        candidate = _apply_reduction_steps(base, steps[applied:middle])
+        envelope["data"] = candidate
+        rendered = render()
+        if len(rendered) + 1 <= max_chars:
+            best = rendered
+            high = middle - 1
+        else:
+            if middle <= first_drop:
+                base, applied = candidate, middle
+            low = middle + 1
+    if best is not None:
+        return best + "\n"
+    envelope["data"] = {"x-query-truncated": "output-character-budget"}
     rendered = render()
     if len(rendered) + 1 > max_chars:
         # The minimum allowed max_chars is large enough for this final envelope.
@@ -1609,30 +1614,80 @@ def build_parser() -> argparse.ArgumentParser:
     tag.add_argument("name")
     _add_result_limit(tag)
     _add_output_limit(tag)
+
+    batch = subparsers.add_parser(
+        "batch",
+        help="run several queries against one loaded spec and print a JSON array",
+        description=f"Separate up to {MAX_BATCH_QUERIES} queries with --next. "
+        "Example: batch find wlans --next schema wlan --property ssid",
+    )
+    batch.add_argument("queries", nargs=argparse.REMAINDER, metavar="QUERY")
     return parser
+
+
+_COMMANDS = {
+    "info": cmd_info,
+    "find": cmd_find,
+    "show": cmd_show,
+    "operation": cmd_operation,
+    "schema": cmd_schema,
+    "tags": cmd_tags,
+    "tag": cmd_tag,
+}
+
+
+def _parse_batch(
+    parser: argparse.ArgumentParser, arguments: list[str]
+) -> list[argparse.Namespace]:
+    groups: list[list[str]] = [[]]
+    for argument in arguments:
+        if argument == "--next":
+            if len(groups) >= MAX_BATCH_QUERIES:
+                raise QueryError(f"batch accepts at most {MAX_BATCH_QUERIES} queries")
+            groups.append([])
+        else:
+            groups[-1].append(argument)
+    queries = []
+    for index, group in enumerate(groups, 1):
+        if not group or group[0] not in _COMMANDS:
+            raise QueryError(
+                f"batch query {index} must start with a single query command"
+            )
+        queries.append(parser.parse_args(group))
+    return queries
+
+
+def _run_query(
+    spec: dict[str, Any], args: argparse.Namespace, *, in_batch: bool
+) -> str:
+    output = _COMMANDS[args.cmd](spec, args)
+    if output.is_json:
+        return _render_json(output.value, args.max_chars, output.truncation_reasons)
+    text = _render_text(output.value, args.max_chars)
+    return json.dumps(text, ensure_ascii=False) if in_batch else text
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        batch = args.cmd == "batch"
+        queries = _parse_batch(parser, args.queries) if batch else [args]
         spec = load_spec(_resolve_spec_path(args.spec))
-        dispatch = {
-            "info": cmd_info,
-            "find": cmd_find,
-            "show": cmd_show,
-            "schema": cmd_schema,
-            "operation": cmd_operation,
-            "tags": cmd_tags,
-            "tag": cmd_tag,
-        }
-        output = dispatch[args.cmd](spec, args)
-        if output.is_json:
-            rendered = _render_json(
-                output.value, args.max_chars, output.truncation_reasons
+        results = []
+        for index, query in enumerate(queries, 1):
+            try:
+                results.append(_run_query(spec, query, in_batch=batch))
+            except QueryError as exc:
+                if batch:
+                    raise QueryError(f"batch query {index}: {exc}") from exc
+                raise
+        if batch:
+            rendered = (
+                "[\n" + ",\n".join(item.rstrip("\n") for item in results) + "\n]\n"
             )
         else:
-            rendered = _render_text(output.value, args.max_chars)
+            rendered = results[0]
     except QueryError as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2

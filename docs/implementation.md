@@ -2,8 +2,8 @@
 
 **TL;DR:** This project is an assistant skill. `SKILL.md` tells the assistant what to do. Three Python scripts download and query Juniper's Mist OpenAPI file. Five Python examples show safe Mist REST code. A test suite and six checks protect all of it.
 
-> Documents **v1.0.1** (`d46dafd`) · Doc revision **1** · Updated 2026-11-18
-> Latest change: First version of this guide.
+> Unreleased changes since **v1.0.1** · Doc revision **2** · Updated 2026-12-11
+> This revision covers batch queries, bounded HTTP responses, and batched Git history scans.
 
 This guide is for people who change the project. For people who use it, see [usability.md](usability.md).
 
@@ -85,11 +85,19 @@ sequenceDiagram
 
 ### OpenAPI query
 
-`query_spec.py` loads the cache through `spec_cache`. It then runs one sub-command: `info`, `find`, `show`, `operation`, `schema`, `tags`, or `tag`. Each command returns a `CommandOutput`. `_render_text()` and `_render_json()` apply the `--max-chars` limit. JSON output stays valid when it is shortened (see [references/openapi.md](../references/openapi.md)).
+`query_spec.py` loads the cache through `spec_cache`. A single query or a `batch` of up to 20 queries shares one validated document. Each query returns a `CommandOutput`. The renderer applies `--max-chars` separately to each result before the batch wraps them in a JSON array. A failed query stops the batch before it prints any results.
+
+For oversized JSON, the renderer searches for the shortest sequence of reductions that fits. It reuses partially shortened trees until the first entry removal. It then calculates omission counts from that saved tree for each trial. See [the reduction order and examples](../references/openapi.md).
 
 ### REST examples
 
-`MistClient` validates the base URL before it builds the `Authorization` header. It retries only `GET`, `HEAD`, and `OPTIONS` on 429, 500, 502, 503, and 504, with a limit and jitter. `paginate()` walks `page`/`limit` endpoints with a page limit. `MistAPIError` carries a status code but never a response body.
+`MistClient` validates the base URL before constructing its token authentication handler. Explicit Requests authentication takes precedence over session credentials and `.netrc`. A response hook blocks redirects and buffers successful responses up to `max_response_bytes` (16 MiB by default) after decompression. To preserve `.content`, `.json()`, and repeatable iteration, the hook populates Requests' private `_content` cache. Recheck these behaviors when upgrading Requests.
+
+By default, only `GET`, `HEAD`, and `OPTIONS` retry on 429, 500, 502, 503, and 504, with a limit and jitter. `paginate()` walks `page`/`limit` endpoints with a page limit. `MistAPIError` carries an optional status code and omits the response body. The WLAN example validates the original SSID against its rollback rules before a write.
+
+### Secret scanning
+
+`tools/check_secrets.py` scans tracked files and uses `git cat-file --batch-check` to identify reachable historical blobs. It reads up to 1,024 blobs or 8 MiB of content per `--batch` invocation. A single larger blob is read separately. The scanner checks each header and byte count against Git's metadata and fails on incomplete data.
 
 ## Key design decisions
 
@@ -125,7 +133,7 @@ Lint rules are in `ruff.toml` (`E4`, `E7`, `E9`, `F`, `B`; Python 3.10 target).
 
 ## Build, test, run
 
-There is no build step. These commands passed in a clean copy of the repository with Python 3.13:
+There is no build step. Run these checks in an isolated Python environment.
 
 ```bash
 python -m venv .venv
@@ -138,12 +146,12 @@ python -m venv .venv
 .venv/bin/python tools/check_secrets.py
 ```
 
-Observed results:
+The development checkout passed on Python 3.10 and 3.13. The following results include the Python 3.13 maintainer checks.
 
 ```text
-156 passed, 38 subtests passed
+189 passed, 45 subtests passed
 All checks passed!
-29 files already formatted
+34 files already formatted
 No known vulnerabilities found
 Tracked files and reachable Git history: no unexpected secret candidates
 ```
@@ -155,7 +163,7 @@ Tracked files and reachable Git history: no unexpected secret candidates
 **Add a query command:**
 
 1. Write `cmd_NAME(spec, args) -> CommandOutput` in `scripts/query_spec.py`.
-2. Register a sub-parser in `build_parser()`. Add `_add_output_limit()` so the output stays bounded.
+2. Register a sub-parser in `build_parser()` and the handler in `_COMMANDS`. Add `_add_output_limit()` so the output stays bounded.
 3. Add tests to `tests/test_query_spec.py` that use a small synthetic spec.
 4. Document the command in `references/openapi.md` and `SKILL.md`.
 

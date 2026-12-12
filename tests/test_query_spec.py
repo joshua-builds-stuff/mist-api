@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -146,6 +148,65 @@ class QuerySpecCliTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("must be between", result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
+
+    def test_batch_loads_once_and_matches_separate_queries(self) -> None:
+        commands = [
+            ["find", "widgets", "--limit", "1"],
+            ["schema", "Huge", "--max-chars", "500"],
+            ["show", "GET", "/api/v1/widgets"],
+            ["schema", "Huge", "--max-chars", "6000"],
+        ]
+        argv = ["--spec", str(self.spec_path), "batch"]
+        expected = []
+        for command in commands:
+            if expected:
+                argv.append("--next")
+            argv.extend(command)
+            result = self.run_cli(*command)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected.append(
+                json.loads(result.stdout) if command[0] == "schema" else result.stdout
+            )
+        with mock.patch.object(
+            query_spec, "load_spec", wraps=query_spec.load_spec
+        ) as load:
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(query_spec.main(argv), 0)
+            load.assert_called_once_with(self.spec_path)
+        self.assertEqual(json.loads(stdout.getvalue()), expected)
+
+    def test_invalid_batch_never_prints_partial_results(self) -> None:
+        for tokens in (
+            [],
+            ["info", "--next"],
+            ["info", "--next", "batch", "info"],
+            ["info", "--next", "--spec", str(self.spec_path), "info"],
+            ["info", "--next", "tags", "--limit", "0"],
+            ["info", "--next", "schema", "DoesNotExist"],
+            ["info", "--next"] * query_spec.MAX_BATCH_QUERIES + ["info"],
+        ):
+            with self.subTest(tokens=tokens):
+                result = self.run_cli("batch", *tokens)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_truncation_reuses_reductions_without_mutating_input(self) -> None:
+        data = {"schema": self._fixture_spec()["components"]["schemas"]["Huge"]}
+        original = json.dumps(data)
+        steps = query_spec._reduction_steps(data)
+        with mock.patch.object(
+            query_spec,
+            "_apply_reduction_steps",
+            wraps=query_spec._apply_reduction_steps,
+        ) as reduce:
+            rendered = query_spec._render_json(data, 6000)
+        work = sum(len(call.args[1]) for call in reduce.call_args_list)
+        self.assertLess(work, 2 * len(steps))
+        self.assertEqual(json.dumps(data), original)
+        self.assertEqual(query_spec._render_json(data, 6000), rendered)
+        self.assertLessEqual(len(rendered), 6000)
+        self.assertTrue(json.loads(rendered)["_meta"]["truncated"])
 
     def test_large_schema_output_is_bounded_and_valid_json(self) -> None:
         result = self.run_cli(
