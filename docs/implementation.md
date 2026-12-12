@@ -1,9 +1,11 @@
 # Implementation guide
 
-**TL;DR:** This project is an assistant skill. `SKILL.md` tells the assistant what to do. Three Python scripts download and query Juniper's Mist OpenAPI file. Five Python examples show safe Mist REST code. A test suite and six checks protect all of it.
+**TL;DR:** This project is an assistant skill. `SKILL.md` tells the assistant what to do. Three Python scripts download and query Juniper's Mist OpenAPI file. The examples include three REST scripts, their shared client, and a local webhook receiver.
 
-> Unreleased changes since **v1.0.1** · Doc revision **2** · Updated 2026-12-11
-> This revision covers batch queries, bounded HTTP responses, and batched Git history scans.
+<!-- wtfm:revision -->
+> Documents **v1.0.1** (`292c43f`) · Doc revision **3** · Updated 2026-12-11
+> Latest change: Separate REST client dependencies from the webhook receiver and record the verification scope.
+<!-- /wtfm:revision -->
 
 This guide is for people who change the project. For people who use it, see [usability.md](usability.md).
 
@@ -18,7 +20,8 @@ flowchart LR
     SK[SKILL.md<br>workflow and rules] --> RO[scripts/refresh_openapi.py]
     SK --> QS[scripts/query_spec.py]
     SK --> REF[references/*.md]
-    SK --> EX[examples/*.py]
+    SK --> EX[REST examples]
+    SK --> WH[webhook_receiver.py]
     RO --> SC[scripts/spec_cache.py]
     QS --> SC
     SC --> CACHE[(User cache<br>mist-api-openapi31.json)]
@@ -37,7 +40,8 @@ flowchart LR
 | `scripts/query_spec.py` | Prints small, bounded parts of the cached OpenAPI file. |
 | `scripts/spec_cache.py` | Shared helper: cache location, size limit, and document validation. |
 | `examples/mist_client.py` | Shared REST client: host checks, token handling, retries, and pagination. |
-| `examples/*.py` (other four) | Runnable patterns that import `mist_client.py`. |
+| `examples/list_sites.py`, `get_site_devices_to_csv.py`, `update_wlan_stub.py` | REST scripts that import `mist_client.py`. |
+| `examples/webhook_receiver.py` | Standalone local HTTP receiver that verifies signed webhook bodies. |
 | `tools/check_secrets.py` | Scans tracked files and Git history for secrets. |
 | `agents/openai.yaml` | Display name and default prompt for assistants that read this file. |
 
@@ -47,7 +51,7 @@ flowchart LR
 | --- | --- |
 | `SKILL.md` | Skill entry point. The `name: mist-api` front matter is the skill ID. |
 | `scripts/` | OpenAPI download and query tools. Standard library only. |
-| `examples/` | REST, CSV, WLAN, and webhook examples. Need `requests`. |
+| `examples/` | The REST scripts use `requests`. The webhook receiver uses only the standard library. |
 | `references/` | `openapi.md`, `implementation-patterns.md`, `safety-and-troubleshooting.md`, `event-integrations.md`, `terraform.md`. |
 | `tests/` | `pytest` suite. Uses fake clients, fake openers, and local servers. No live tenant. |
 | `tools/` | `check_secrets.py`. |
@@ -107,7 +111,7 @@ By default, only `GET`, `HEAD`, and `OPTIONS` retry on 429, 500, 502, 503, and 5
 | The download host is pinned to one HTTPS host, and redirects to other hosts are blocked. | Only the official source can fill the cache. When Juniper moved the file to `networkingdocs.hpe.com` (1.0.1), the pin moved with it. |
 | Query output has hard limits. | The full file is about 22 MB. Small answers keep the assistant's context focused. |
 | Scripts use only the standard library. | The documentation tools work before anything else is installed. |
-| Writes are never retried automatically. | A replayed `PUT` or `POST` can change a tenant twice. |
+| The REST client disables write retries by default. | A replayed `PUT` or `POST` can change a tenant twice. |
 | The WLAN example treats 5xx, 408, redirects, and transport errors as "unknown outcome". | The server may have applied the change. The example reads back instead of retrying. |
 | The webhook receiver refuses non-loopback binds by default. | It is a test harness without TLS. |
 
@@ -146,17 +150,16 @@ python -m venv .venv
 .venv/bin/python tools/check_secrets.py
 ```
 
-The development checkout passed on Python 3.10 and 3.13. The following results include the Python 3.13 maintainer checks.
+The development checkout passed the tests on Python 3.10 and 3.13. A disposable clone on Python 3.13.16 produced the results below. The clone used cached packages and [cached dependency advisories](security-audit.md).
 
 ```text
 189 passed, 45 subtests passed
 All checks passed!
 34 files already formatted
-No known vulnerabilities found
 Tracked files and reachable Git history: no unexpected secret candidates
 ```
 
-`.github/workflows/ci.yml` runs the same checks on Python 3.10 and 3.13, plus `pytest` on Windows and macOS. GitHub Actions is currently turned off for the repository, so pull requests show no checks. Run the commands above before you merge.
+`.github/workflows/ci.yml` runs the same checks on Python 3.10 and 3.13, plus `pytest` on Windows and macOS. Run the commands above before merging, even when the pull request shows no checks.
 
 ## Extending
 

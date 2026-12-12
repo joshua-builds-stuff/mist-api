@@ -4,8 +4,12 @@
 
 **TL;DR:** Install this repository as the `mist-api` skill for an Agent Skills-compatible assistant, run `python scripts/refresh_openapi.py` once to download Juniper's API reference into a local cache, then ask for Mist API explanations, scripts, or change plans. The assistant verifies endpoints before writing code, and live changes require explicit confirmation.
 
-> Unreleased changes since **v1.0.1** · Doc revision **6** · Updated 2026-12-11
-> This revision adds batch queries, explicit token authentication, response size limits, and a WLAN rollback check.
+<!-- wtfm:revision -->
+> Documents **v1.0.1** (`292c43f`) · Doc revision **7** · Updated 2026-12-11
+> Latest change: Check the installation offline and distinguish the four runnable scripts from the client module.
+<!-- /wtfm:revision -->
+
+The [unreleased features](CHANGELOG.md#unreleased), including `batch`, require the source revision above or a later copy. Check the command list after installation.
 
 This project is independent and is not affiliated with, endorsed by, or sponsored by Juniper Networks or Hewlett Packard Enterprise (HPE).
 
@@ -32,12 +36,14 @@ flowchart TD
     C -- missing or freshness matters --> D[refresh_openapi.py<br>downloads it]
     C -- usable cache --> E[query_spec.py searches<br>the cached specification]
     D --> E
-    E --> F[find / show / operation /<br>schema / tag lookups]
+    E --> F[One query or a batch<br>of up to 20 queries]
     F --> G[The assistant reads the relevant<br>example or reference file]
     G --> H[Explanation, code,<br>or change plan]
 ```
 
-This is what the assistant sees when it looks up an endpoint. The output is from a verification run against the current API reference:
+*The assistant uses a cached export to look up endpoints and fields.*
+
+These commands ran against cached Mist API export `2610.1.0`. Results can change with the export version.
 
 ```text
 $ python scripts/query_spec.py find wlans --limit 5
@@ -71,29 +77,40 @@ The scripts under `scripts/` inspect API documentation only. They do not connect
 
 ## Quickstart
 
+Start in the parent directory of a Git clone named `mist-api`. These commands install the tracked files in your personal skills folder. Use Python 3.10 or newer.
+
 ```bash
 mkdir -p ~/.claude/skills/mist-api
 git -C mist-api archive HEAD | tar -x -C ~/.claude/skills/mist-api
 cd ~/.claude/skills/mist-api
+python scripts/query_spec.py --help
+```
+
+Check that the help lists `batch`. This step needs no network or token. For your first lookup, download the public API reference and search it.
+
+```bash
 python scripts/refresh_openapi.py
+python scripts/query_spec.py find wlans --limit 5
 ```
 
 Then ask your assistant a Mist API question. [docs/usability.md](docs/usability.md) walks through the first steps with the expected output.
 
 ## Install
 
-You need an Agent Skills-compatible coding assistant and Python 3.10 or newer. The REST examples also use the Python `requests` package.
+You need an Agent Skills-compatible coding assistant and Python 3.10 or newer. The REST examples also use the Python `requests` package. The webhook receiver and documentation commands use only the standard library.
 
 Commands in this README use `python`. If that command is unavailable, try `python3` or `py -3`.
 
 ### Install the skill
 
-Copy or clone this directory as `mist-api` inside the skills folder used by your assistant. For a personal Claude Code skill:
+For a personal Claude Code installation, run these commands from the parent of your `mist-api` clone.
 
 ```bash
 mkdir -p ~/.claude/skills/mist-api
 git -C mist-api archive HEAD | tar -x -C ~/.claude/skills/mist-api
 ```
+
+If you downloaded a source archive, extract it and copy the folder that contains `SKILL.md` to `~/.claude/skills/mist-api`. The `git archive` command requires a Git clone.
 
 For a project-only Claude Code skill, use `.claude/skills/mist-api`. Other Agent Skills-compatible assistants use their corresponding skill directory.
 
@@ -113,14 +130,14 @@ python -m pip install -r examples/requirements.txt
 
 ### Download the API reference manual
 
-The large Juniper OpenAPI specification is not included in this project. Download it into your local user cache:
+From the installed skill folder, run the download command to populate your local cache. The example below shows the output format. The version depends on the export.
 
 ```bash
 python scripts/refresh_openapi.py
 ```
 
 ```text
-Mist OpenAPI refreshed: version 2610.1.0 at <your cache folder>/mist-api-openapi31.json
+Mist OpenAPI refreshed: version <version> at <your cache folder>/mist-api-openapi31.json
 ```
 
 The file comes from `networkingdocs.hpe.com`, where Juniper now publishes it. This downloads API documentation only; it does not configure your Mist tenant.
@@ -204,7 +221,7 @@ Reference files are loaded only when their topic applies: implementation pattern
 
 ## Examples
 
-The assistant reads the closest matching example before creating REST code. These examples connect to a Mist tenant only when a user deliberately runs them with the required credentials and arguments. Every example has `--help`.
+The four runnable scripts support `--help`. The three REST scripts need a Mist API token. The local webhook receiver uses a shared secret. Import `mist_client.py` from REST code.
 
 - `examples/mist_client.py` checks the HTTPS destination, gives the explicit token precedence over session and `.netrc` authentication, and handles timeouts, retries, pagination, and safe errors. It accepts JSON objects or arrays and caps each decoded success response at 16 MiB by default. See [client settings and limits](references/implementation-patterns.md).
 - `examples/list_sites.py` is used as the starting pattern for listing every site in an organization.
@@ -212,10 +229,10 @@ The assistant reads the closest matching example before creating REST code. Thes
 - `examples/update_wlan_stub.py` is used for previewing, applying, verifying, or rolling back one WLAN SSID change. It remains read-only unless `--apply` and the matching confirmation target are supplied, verifies uncertain outcomes without retrying the write, and keeps uncertain-recovery information separate from confirmed rollback. The file format and failure cases are in [references/safety-and-troubleshooting.md](references/safety-and-troubleshooting.md).
 - `examples/webhook_receiver.py` is used when testing inbound Mist webhook delivery and signature validation on a local machine. After a successful bind it logs a usable listen URL; an IPv6 host is wrapped in brackets (`http://[::1]:8080/mist/webhook`). IPv4 addresses and hostnames are not wrapped. Details are in [references/event-integrations.md](references/event-integrations.md).
 
-Without a token, an example stops before it sends any request:
+With `MIST_API_TOKEN` unset, the site listing stops before sending a request. This example runs from the skill folder.
 
 ```text
-$ python list_sites.py --org-id ORG_ID
+$ python examples/list_sites.py --org-id ORG_ID
 Set MIST_API_TOKEN in your environment.
 ```
 
@@ -266,7 +283,7 @@ python tools/check_secrets.py
 
 `ruff check` uses the rule set pinned in `ruff.toml` (`E4`, `E7`, `E9`, `F`, and `B`). A local run from this directory matches CI as Ruff's default rules change. No extra install step is required.
 
-GitHub Actions is currently turned off for this repository, so pull requests show no checks. Run the commands above before you merge.
+Run all six checks locally before merging, even if the pull request shows no checks. See the [verification scope](docs/security-audit.md) for the latest recorded results.
 
 ### Folder map
 
