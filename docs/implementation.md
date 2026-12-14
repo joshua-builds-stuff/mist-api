@@ -1,15 +1,17 @@
 # Implementation guide
 
-**TL;DR:** This project is an assistant skill. `SKILL.md` tells the assistant what to do. Three Python scripts download and query Juniper's Mist OpenAPI file. Five Python examples show safe Mist REST code. A test suite and six checks protect all of it.
+**TL;DR:** This project is an assistant skill. `SKILL.md` tells the assistant what to do. Python scripts download and query the Mist OpenAPI export and check generated Python source. The examples include reusable helpers, three REST scripts and a local webhook receiver.
 
-> Documents **v1.0.1** (`d46dafd`) · Doc revision **1** · Updated 2026-11-18
-> Latest change: First version of this guide.
+<!-- wtfm:revision -->
+> Documents **v1.0.1** (`f62dd3c`) · Doc revision **4** · Updated 2026-12-11
+> Latest change: Verify the toolkit and archive install in a disposable clone.
+<!-- /wtfm:revision -->
 
 This guide is for people who change the project. For people who use it, see [usability.md](usability.md).
 
 ## Overview
 
-The skill helps an AI coding assistant work with the Juniper Mist API. The assistant does not guess endpoint details. It queries a local copy of the official OpenAPI file and reads tested example code. The scripts only read API documentation. The examples connect to a Mist organization only when a person runs them with a token.
+The skill helps an AI coding assistant work with the Juniper Mist API. The assistant does not guess endpoint details. It queries a local copy of the official OpenAPI file and reads tested example code. The documentation and source review commands do not send tenant requests. The examples connect to a Mist organization only when a person runs them with a token.
 
 ## Architecture
 
@@ -17,8 +19,12 @@ The skill helps an AI coding assistant work with the Juniper Mist API. The assis
 flowchart LR
     SK[SKILL.md<br>workflow and rules] --> RO[scripts/refresh_openapi.py]
     SK --> QS[scripts/query_spec.py]
+    SK --> VT[scripts/validate_tool.py]
+    VT --> QS
+    VT --> RS[scripts/request_schema.py]
     SK --> REF[references/*.md]
-    SK --> EX[examples/*.py]
+    SK --> EX[REST examples]
+    SK --> WH[webhook_receiver.py]
     RO --> SC[scripts/spec_cache.py]
     QS --> SC
     SC --> CACHE[(User cache<br>mist-api-openapi31.json)]
@@ -35,9 +41,12 @@ flowchart LR
 | `references/` | Detailed guides. The assistant loads one only when its topic applies. |
 | `scripts/refresh_openapi.py` | Downloads, validates, and caches the OpenAPI file. Also runs an optional update check. |
 | `scripts/query_spec.py` | Prints small, bounded parts of the cached OpenAPI file. |
+| `scripts/validate_tool.py`, `scripts/request_schema.py` | Static Python request review with the same cached export and local reference resolution. |
 | `scripts/spec_cache.py` | Shared helper: cache location, size limit, and document validation. |
 | `examples/mist_client.py` | Shared REST client: host checks, token handling, retries, and pagination. |
-| `examples/*.py` (other four) | Runnable patterns that import `mist_client.py`. |
+| `examples/mist_*.py` | [Name resolution, batch processing, exports and HTTP fixtures](../references/helpers.md), [configuration comparison](../references/config.md) and [single-field changes](../references/changes.md). |
+| `examples/list_sites.py`, `get_site_devices_to_csv.py`, `update_wlan_stub.py` | REST scripts that import `mist_client.py`. |
+| `examples/webhook_receiver.py` | Standalone local HTTP receiver that verifies signed webhook bodies. |
 | `tools/check_secrets.py` | Scans tracked files and Git history for secrets. |
 | `agents/openai.yaml` | Display name and default prompt for assistants that read this file. |
 
@@ -46,9 +55,9 @@ flowchart LR
 | Path | Contents |
 | --- | --- |
 | `SKILL.md` | Skill entry point. The `name: mist-api` front matter is the skill ID. |
-| `scripts/` | OpenAPI download and query tools. Standard library only. |
-| `examples/` | REST, CSV, WLAN, and webhook examples. Need `requests`. |
-| `references/` | `openapi.md`, `implementation-patterns.md`, `safety-and-troubleshooting.md`, `event-integrations.md`, `terraform.md`. |
+| `scripts/` | OpenAPI download, query and generated source review. Standard library only. |
+| `examples/` | The REST scripts use `requests`. The webhook receiver uses only the standard library. |
+| `references/` | Task-specific guidance, including the [cookbook](../references/cookbook.md) and [implementation choices](../references/choosing-tools.md). |
 | `tests/` | `pytest` suite. Uses fake clients, fake openers, and local servers. No live tenant. |
 | `tools/` | `check_secrets.py`. |
 | `docs/` | This guide, the usability guide, and the security audit. |
@@ -85,11 +94,25 @@ sequenceDiagram
 
 ### OpenAPI query
 
-`query_spec.py` loads the cache through `spec_cache`. It then runs one sub-command: `info`, `find`, `show`, `operation`, `schema`, `tags`, or `tag`. Each command returns a `CommandOutput`. `_render_text()` and `_render_json()` apply the `--max-chars` limit. JSON output stays valid when it is shortened (see [references/openapi.md](../references/openapi.md)).
+`query_spec.py` loads the cache through `spec_cache`. A single query or a `batch` of up to 20 queries shares one validated document. Each query returns a `CommandOutput`. The renderer applies `--max-chars` separately to each result before the batch wraps them in a JSON array. A failed query stops the batch before it prints any results.
+
+For oversized JSON, the renderer searches for the shortest sequence of reductions that fits. It reuses partially shortened trees until the first entry removal. It then calculates omission counts from that saved tree for each trial. See [the reduction order and examples](../references/openapi.md).
+
+### Generated source review
+
+`validate_tool.py` parses Python syntax without executing the file. The visitor matches literal methods and paths against the cached export and checks merged operation parameters. `request_schema.py` follows local schema references with depth and work limits. A manual review finding is expected for writes, dynamic inputs or unsupported client patterns. See [review scope and exit codes](../references/validation.md).
 
 ### REST examples
 
-`MistClient` validates the base URL before it builds the `Authorization` header. It retries only `GET`, `HEAD`, and `OPTIONS` on 429, 500, 502, 503, and 504, with a limit and jitter. `paginate()` walks `page`/`limit` endpoints with a page limit. `MistAPIError` carries a status code but never a response body.
+The device export uses `mist_resolver` and `mist_export`. The WLAN script adapts `mist_changes.FieldChange` to retain its CLI confirmation format and existing recovery records. Keep imported modules together when distributing an example.
+
+`MistClient` validates the base URL before constructing its token authentication handler. Explicit Requests authentication takes precedence over session credentials and `.netrc`. A response hook blocks redirects and buffers successful responses up to `max_response_bytes` (16 MiB by default) after decompression. To preserve `.content`, `.json()`, and repeatable iteration, the hook populates Requests' private `_content` cache. Recheck these behaviors when upgrading Requests.
+
+By default, only `GET`, `HEAD`, and `OPTIONS` retry on 429, 500, 502, 503, and 504, with a limit and jitter. `paginate()` walks `page`/`limit` endpoints with a page limit. `MistAPIError` carries an optional status code and omits the response body. The WLAN example validates the original SSID against its rollback rules before a write.
+
+### Secret scanning
+
+`tools/check_secrets.py` scans tracked files and uses `git cat-file --batch-check` to identify reachable historical blobs. It reads up to 1,024 blobs or 8 MiB of content per `--batch` invocation. A single larger blob is read separately. The scanner checks each header and byte count against Git's metadata and fails on incomplete data.
 
 ## Key design decisions
 
@@ -99,7 +122,7 @@ sequenceDiagram
 | The download host is pinned to one HTTPS host, and redirects to other hosts are blocked. | Only the official source can fill the cache. When Juniper moved the file to `networkingdocs.hpe.com` (1.0.1), the pin moved with it. |
 | Query output has hard limits. | The full file is about 22 MB. Small answers keep the assistant's context focused. |
 | Scripts use only the standard library. | The documentation tools work before anything else is installed. |
-| Writes are never retried automatically. | A replayed `PUT` or `POST` can change a tenant twice. |
+| The REST client disables write retries by default. | A replayed `PUT` or `POST` can change a tenant twice. |
 | The WLAN example treats 5xx, 408, redirects, and transport errors as "unknown outcome". | The server may have applied the change. The example reads back instead of retrying. |
 | The webhook receiver refuses non-loopback binds by default. | It is a test harness without TLS. |
 
@@ -125,7 +148,7 @@ Lint rules are in `ruff.toml` (`E4`, `E7`, `E9`, `F`, `B`; Python 3.10 target).
 
 ## Build, test, run
 
-There is no build step. These commands passed in a clean copy of the repository with Python 3.13:
+There is no build step. Run these checks in an isolated Python environment.
 
 ```bash
 python -m venv .venv
@@ -138,24 +161,24 @@ python -m venv .venv
 .venv/bin/python tools/check_secrets.py
 ```
 
-Observed results:
+The disposable clone of `f62dd3c` passed 38 checks on Python 3.13.16. The run installed the example and development requirements from cached packages with `uv pip install --offline`. It extracted a Git archive and checked the installed commands against cached Mist export `2610.1.0`. It also checked the expected errors for a missing cache, a missing token and a failed batch query.
 
 ```text
-156 passed, 38 subtests passed
+309 passed, 45 subtests passed
 All checks passed!
-29 files already formatted
-No known vulnerabilities found
 Tracked files and reachable Git history: no unexpected secret candidates
 ```
 
-`.github/workflows/ci.yml` runs the same checks on Python 3.10 and 3.13, plus `pytest` on Windows and macOS. GitHub Actions is currently turned off for the repository, so pull requests show no checks. Run the commands above before you merge.
+The clone allowed loopback traffic only. The separate [dependency audit](security-audit.md#verification-scope) used the development checkout. Live downloads, update checks and tenant operations were outside the clone verification.
+
+`.github/workflows/ci.yml` runs the same checks on Python 3.10 and 3.13, plus `pytest` on Windows and macOS. Run the commands above before merging, even when the pull request shows no checks.
 
 ## Extending
 
 **Add a query command:**
 
 1. Write `cmd_NAME(spec, args) -> CommandOutput` in `scripts/query_spec.py`.
-2. Register a sub-parser in `build_parser()`. Add `_add_output_limit()` so the output stays bounded.
+2. Register a sub-parser in `build_parser()` and the handler in `_COMMANDS`. Add `_add_output_limit()` so the output stays bounded.
 3. Add tests to `tests/test_query_spec.py` that use a small synthetic spec.
 4. Document the command in `references/openapi.md` and `SKILL.md`.
 

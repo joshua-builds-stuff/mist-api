@@ -159,7 +159,7 @@ class ObservedServer(webhook.MistWebhookServer):
 @pytest.fixture
 def receiver():
     server = ObservedServer(
-        ("0.0.0.0", 0),
+        ("127.0.0.1", 0),
         b"test-secret",
         1024,
         max_connections=1,
@@ -183,6 +183,10 @@ def receiver():
 
 def connect(server):
     return socket.create_connection(("127.0.0.1", server.server_port), timeout=2)
+
+
+def test_receiver_fixture_binds_only_to_loopback(receiver) -> None:
+    assert receiver.socket.getsockname()[0] == "127.0.0.1"
 
 
 def test_receiver_bounds_idle_connections_and_releases_slots(receiver) -> None:

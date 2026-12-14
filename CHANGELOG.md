@@ -1,5 +1,26 @@
 # Revision history
 
+## Unreleased
+
+### Building and reviewing integrations (#59)
+
+- Add a Mist cookbook and guidance for choosing the Python client, optional SDK, direct HTTPS, Terraform or events.
+- Add scoped name resolution, configuration comparison, single-field changes, bounded jobs, atomic exports and fake HTTP sessions as reusable Python modules. When copying the CSV example, include `mist_resolver.py` and `mist_export.py`. Include `mist_changes.py` with the WLAN example. Both still use `mist_client.py`.
+- Add `scripts/validate_tool.py` for offline review of generated Python against the cached specification, with JSON findings and explicit manual review of writes.
+
+### Documentation
+
+- Verify the archive install, query commands and generated-tool review against `f62dd3c`. Show exit codes 0, 1 and 2 and the WLAN example's dynamic path. Refresh the test counts and security audit.
+- Verify the archive install and batch queries against `292c43f`. Clarify which scripts need a token, when rollback blocks a write, and which checks used cached data.
+
+### Client and tooling
+
+- The REST examples use explicit token authentication even when Requests finds other credentials in `.netrc` or the session. They limit decoded success responses to 16 MiB by default. Set `MistClient(max_response_bytes=...)` to choose a limit from 1 byte through 64 MiB.
+- The WLAN example blocks a write if the current SSID would fail rollback validation. Dry runs still show the preview.
+- Webhook test servers listen only on loopback.
+- `query_spec.py batch` runs up to 20 queries against one parsed export. Oversized JSON results reuse earlier reductions while searching for a result that fits.
+- The secret scanner reads historical blobs in Git batches and verifies each object's identity and size before scanning.
+
 ## 2026-11-18 — minor
 
 Point the skill at the new home of the Mist API documentation. `VERSION` stays 1.0.1. No script, API, or security-facing behavior change.

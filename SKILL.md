@@ -1,6 +1,6 @@
 ---
 name: mist-api
-description: Develop, review, debug, and safely operate Juniper Mist API integrations. Use for Mist Cloud REST endpoints, Python or cURL automation, org/site/device configuration, inventory, WLANs, assurance data, webhooks, WebSockets, Postman, and Mist Terraform workflows.
+description: Build, validate, review, debug, and safely operate Juniper Mist API integrations. Use for Mist Cloud REST endpoints, Python or cURL automation, org/site/device configuration, inventory, WLANs, assurance data, webhooks, WebSockets, Postman, and Mist Terraform workflows.
 ---
 
 # Unofficial API Integration Skill for Juniper Mist
@@ -47,6 +47,7 @@ python scripts/query_spec.py tag "Sites Devices"
 ```
 
 - `find` discovers candidates; `show` is the concise one-operation view; use `operation` only when expanded request/response properties are needed.
+- When several small queries are known in advance, use `python scripts/query_spec.py batch find wlans --limit 5 --next schema wlan --property ssid` to share one parsed export. Each item in the JSON array retains its own output limit.
 - `show` names component schemas, including inside composition and array items (`allOf[wlan]`, `array[site]`); pass that name to `schema` when fields matter.
 - A `show` parameter line labels a `$ref` with the component name, type, and `enum[...]`/`const=`. Use those printed values; do not invent path or query values.
 - Prefer `schema NAME --property FIELD` for one known field. A flat `required`/`schema` answer applies to the whole object, including after `allOf` merging; when `oneOf`/`anyOf` variants differ, read each entry under `variants` plus the `absentFrom` labels.
@@ -61,11 +62,21 @@ Spec paths include `/api/v1`; the request helpers' base URL already ends in `/ap
 3. Verify the operation, effective authentication, deprecation state, pagination, and relevant schemas.
 4. Check whether relevant features are enabled and applicable before interpreting their configured values. Stored or default values alone do not mean a feature is active. For example, evaluate WLAN bandwidth limits alongside their matching `*_enabled` flags. When applying a change, verify any required enable flags and confirm the resulting effective state.
 5. Give the smallest practical request or implementation.
-6. Include timeouts, bounded retries, pagination, and secret-safe errors where relevant.
+6. Include timeouts, bounded retries, decoded response limits, pagination, and secret-safe errors where relevant. Use explicit token authentication so session defaults and `.netrc` cannot override it.
 7. For a proposed write: read current state, keep only the fields needed to undo it, show the intended change, re-check for concurrent changes, apply narrowly, verify the exact result. Publish or replace a rollback record only after a read-back confirms the change, or when the write succeeded but verification could not be completed. A 5xx, HTTP 408, redirect, or transport failure is uncertain, not rejected: verify without retrying the write; if verification also fails, save separate private pending recovery without replacing confirmed rollback. Keep the previous record when a rejected write did not apply.
 8. Test one low-impact object before bulk rollout and bound the affected object set.
 
 Never perform a live tenant mutation merely because the user requested code, analysis, or a plan. Execute a write or delete only when the user explicitly requests execution, the target and impact are clear, and confirmation is obtained immediately before the mutation.
+
+## Build a tool
+
+Choose the smallest implementation that fits the user's environment using [choosing-tools.md](references/choosing-tools.md). Keep OpenAPI as the REST contract even for SDK code. Verify the installed SDK signatures or provider schema separately. For inheritance, dependencies, cross-organization ID mapping, asynchronous work or partial updates consult the [cookbook](references/cookbook.md).
+
+Reuse just the modules the tool needs. Copy them beside the generated script, include their imports and declare dependencies. Keep examples small and adapt them to the verified operation.
+
+- [helpers.md](references/helpers.md) covers `mist_resolver` for unique scoped IDs, `mist_bulk` for independent paced jobs, `mist_export` for atomic CSV/JSON and `mist_testing` for offline HTTP fixtures.
+- [config.md](references/config.md) covers `mist_config` for selected-field comparison and independent enable flags. Verify precedence before combining layers.
+- [changes.md](references/changes.md) covers `mist_changes.FieldChange` for one non-sensitive, independently reversible field on a verified partial PUT endpoint. Keep dependent writes sequential and handle partial outcomes explicitly.
 
 ## Python and authentication
 
@@ -85,6 +96,12 @@ with MistClient(
 Do not invent a second authentication, regional-host validation, retry, or pagination stack. If the user requires one file, adapt the tested helper into it rather than substituting a different client design.
 
 Pass `json_body` as a mapping for a JSON object, or as a list when `show` labels the body `array`/`array[...]`; the list is sent unchanged — never wrapped in an object. Strings, bytes, sets, and numbers are rejected before any request is sent. Body rules: [references/implementation-patterns.md](references/implementation-patterns.md).
+
+## Validate generated tools
+
+Before delivering generated Python REST tools, run `python scripts/validate_tool.py /absolute/path/to/tool.py` from this skill with the same export used for design. Review [validation.md](references/validation.md) for findings and coverage. Resolve mistakes and rerun. Explain intentional warnings, dynamic calls, SDK behavior and checks that remain manual. A write always needs review. For inline snippets without a file or an unavailable cache, review manually and disclose the gap.
+
+Test generated behavior with synthetic responses, including pagination, partial failures and uncertain writes where relevant. Never run an untrusted tool for validation. For an optional SDK, stub the session constructor as well as its methods. State what was checked, the evidence used and any remaining limits. A clean static result never authorizes live changes.
 
 ## Load detailed guidance only when needed
 

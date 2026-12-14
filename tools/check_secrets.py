@@ -8,16 +8,77 @@ excluded, including historical copies; entire test files are never allowlisted.
 
 from __future__ import annotations
 
+import io
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 from detect_secrets.core.scan import scan_file
 from detect_secrets.settings import default_settings
 
 
-def git(*args: str) -> bytes:
-    return subprocess.check_output(["git", *args], timeout=60)  # noqa: S603
+_BATCH_BYTES = 8 * 1024 * 1024
+_BATCH_OBJECTS = 1024
+
+
+def git(*args: str, input_bytes: bytes | None = None) -> bytes:
+    return subprocess.check_output(  # noqa: S603
+        ["git", *args], input=input_bytes, timeout=60
+    )
+
+
+def _read_blobs(batch: list[tuple[bytes, str, int]]) -> Iterator[tuple[str, bytes]]:
+    request = b"".join(oid + b"\n" for oid, _, _ in batch)
+    stream = io.BytesIO(git("cat-file", "--batch", input_bytes=request))
+    for oid, name, size in batch:
+        # Verify the header against --batch-check before consuming arbitrary
+        # binary data. Git adds a single LF after each size-delimited payload.
+        expected = oid + b" blob " + str(size).encode() + b"\n"
+        if stream.readline() != expected:
+            raise RuntimeError("Unexpected Git blob header")
+        content = stream.read(size)
+        if len(content) != size or stream.read(1) != b"\n":
+            raise RuntimeError("Incomplete Git blob response")
+        yield name, content
+    if stream.read(1):
+        raise RuntimeError("Unexpected trailing Git data")
+
+
+def history_blobs() -> Iterator[tuple[str, bytes]]:
+    """Read reachable blobs in bounded batches, keeping oversized blobs separate."""
+    objects = []
+    for entry in git("rev-list", "--objects", "--all").split(b"\n"):
+        oid, _, name = entry.partition(b" ")
+        if name:
+            objects.append((oid, name.decode()))
+    if not objects:
+        return
+
+    request = b"".join(oid + b"\n" for oid, _ in objects)
+    headers = git("cat-file", "--batch-check", input_bytes=request).splitlines()
+    batch: list[tuple[bytes, str, int]] = []
+    total = 0
+    for (oid, name), header in zip(objects, headers, strict=True):
+        fields = header.split()
+        if (
+            len(fields) != 3
+            or fields[0] != oid
+            or fields[1] not in (b"blob", b"tree", b"tag", b"commit")
+            or not fields[2].isdigit()
+        ):
+            raise RuntimeError("Missing or malformed Git object metadata")
+        if fields[1] != b"blob":
+            continue
+        size = int(fields[2])
+        if batch and (total + size > _BATCH_BYTES or len(batch) >= _BATCH_OBJECTS):
+            yield from _read_blobs(batch)
+            batch.clear()
+            total = 0
+        batch.append((oid, name, size))
+        total += size
+    if batch:
+        yield from _read_blobs(batch)
 
 
 def known_fixture(path: str, line: str, detector: str) -> bool:
@@ -55,13 +116,8 @@ def main() -> int:
                     findings.update(
                         scan_content(name, Path(name).read_bytes(), scratch)
                     )
-            for entry in git("rev-list", "--objects", "--all").decode().splitlines():
-                oid, separator, name = entry.partition(" ")
-                if not separator or git("cat-file", "-t", oid).strip() != b"blob":
-                    continue
-                findings.update(
-                    scan_content(name, git("cat-file", "blob", oid), scratch)
-                )
+            for name, content in history_blobs():
+                findings.update(scan_content(name, content, scratch))
     if findings:
         print("Potential secrets found (values omitted):")
         print("\n".join(sorted(findings)))

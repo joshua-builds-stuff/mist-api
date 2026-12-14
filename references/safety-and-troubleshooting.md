@@ -29,6 +29,8 @@ Publish or replace a saved rollback record after a read-back shows the intended 
 
 `examples/update_wlan_stub.py` stays read-only unless `--apply` and `--confirm-target SITE_ID/WLAN_ID` are both present. The PUT body is only `{"ssid": "<proposed SSID>"}`, sent exactly once.
 
+Before writing, the script checks that it can restore the current SSID. Both the current and proposed names must contain 1–32 UTF-8 bytes and exclude ASCII control characters. If the current name fails validation, the script leaves the WLAN and any existing rollback file untouched. A dry run can still preview the change.
+
 Rollback file (`--rollback-file`, default `wlan_rollback.json`):
 
 - Written after the PUT, and only when the apply changes the SSID; a dry run leaves it untouched. Before the PUT, the path must not be an existing directory and its parent must exist.

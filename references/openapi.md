@@ -58,6 +58,16 @@ python scripts/query_spec.py tag "Sites Devices"
 
 Use `find` before increasing limits. Prefer `schema --property` when only one field is material. Keep `--max-depth` and `--max-chars` at their defaults unless necessary.
 
+### Multiple queries in one process
+
+```bash
+python scripts/query_spec.py batch find wlans --limit 5 --next schema wlan --property ssid
+```
+
+Use `batch` for 1–20 independent queries. Put `--spec PATH` before `batch` to select one export for the whole run. The script parses it once and returns a JSON array in query order. Text answers are strings with their final newline. JSON answers retain their `_meta` and `data` objects. Each query has its own limits before JSON wrapping, so the complete array can exceed a single query's `--max-chars`.
+
+Separate commands with `--next`. Empty or nested batches are invalid. If any query fails, the command exits with status 2 and prints no partial results.
+
 Resource limits: schema lookup, reference resolution, and expansion share a 10,000-visit traversal limit and a 64-level structural nesting cap, with shared property lookups memoized per traversal. Exceeding a limit returns a concise error, never partial claims. `--max-depth` controls ref expansion, not permission for arbitrary structural nesting. Cache validation and queries read at most 64 MiB plus one detection byte, even if the file changes during the read. `find` counts every match but keeps only the best `--limit` results.
 
 ### `schema --property`

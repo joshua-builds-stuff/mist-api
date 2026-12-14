@@ -15,7 +15,8 @@ python tools/check_secrets.py
 Keep documentation queries separate from tenant actions. Add regression tests for
 bug fixes, preserve explicit mutation confirmation and secret-safe errors, and
 use synthetic data/fake clients instead of live credentials. Network test servers
-must bind to `0.0.0.0` with ephemeral ports and shut down in fixture cleanup.
+must bind only to loopback (`127.0.0.1` or `::1`) with ephemeral ports and shut
+down in fixture cleanup.
 
 Do not commit vendor exports, API tokens, tenant exports, Terraform state, or
 rollback files. The secret scanner reviews tracked files and fetched reachable

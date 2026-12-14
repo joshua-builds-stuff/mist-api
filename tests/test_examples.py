@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -125,7 +126,10 @@ def test_custom_https_url_requires_explicit_opt_in_and_receives_token_after_vali
     assert client.request_json("GET", "/self") == {"ok": True}
     args, kwargs = session.calls[0]
     assert args == ("GET", "https://proxy.example:8443/api/v1/self")
-    assert kwargs["headers"]["Authorization"] == "Token token-value"
+    prepared = requests.Request(
+        *args, headers=kwargs["headers"], auth=kwargs["auth"]
+    ).prepare()
+    assert prepared.headers["Authorization"] == "Token token-value"
     assert kwargs["allow_redirects"] is False
 
 
@@ -270,14 +274,14 @@ def test_csv_formula_injection_is_neutralized_and_type_status_are_exported(
 def test_atomic_writers_use_binary_mkstemp_so_windows_does_not_double_crlf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real_mkstemp = device_export.tempfile.mkstemp
+    real_mkstemp = tempfile.mkstemp
     text_modes: list[Any] = []
 
     def recording_mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
         text_modes.append(kwargs.get("text", False))
         return real_mkstemp(*args, **kwargs)
 
-    monkeypatch.setattr(device_export.tempfile, "mkstemp", recording_mkstemp)
+    monkeypatch.setattr(tempfile, "mkstemp", recording_mkstemp)
     output = tmp_path / "devices.csv"
     device_export.atomic_write_csv(output, [{"name": "a"}, {"name": "b"}], "site")
     wlan_update.atomic_write_private_json(tmp_path / "rollback.json", {"a": 1})
@@ -343,7 +347,7 @@ def test_wlan_update_uses_minimal_body_confirmation_and_private_rollback(
     assert changed
     put_calls = [call for call in client.calls if call[0] == "PUT"]
     assert put_calls == [("PUT", "/sites/site/wlans/wlan", {"ssid": "New"})]
-    record = json.loads(rollback.read_text(encoding="utf-8"))
+    record = wlan_update.load_rollback_record(rollback)
     assert record["before_ssid"] == "Old"
     assert record["applied_ssid"] == "New"
     assert "auth" not in record
@@ -387,6 +391,49 @@ def test_failed_wlan_put_keeps_previous_rollback_record(tmp_path: Path) -> None:
 
     assert json.loads(rollback.read_text(encoding="utf-8")) == previous
     assert list(tmp_path.glob(".rollback.json.*.tmp")) == []
+
+
+@pytest.mark.parametrize("current_ssid", ["", "é" * 17, "old\nname", "old\x7f"])
+def test_wlan_update_blocks_unrestorable_ssid_before_put(
+    tmp_path: Path, current_ssid: str
+) -> None:
+    client = FakeWlanClient([{"ssid": current_ssid}])
+    rollback = tmp_path / "rollback.json"
+    rollback.write_bytes(b"previous record")
+
+    with pytest.raises(
+        wlan_update.WlanUpdateError, match="current SSID cannot be restored"
+    ):
+        wlan_update.apply_ssid_change(
+            client,  # type: ignore[arg-type]
+            site_id="site",
+            wlan_id="wlan",
+            desired_ssid="New",
+            apply=True,
+            confirmation="site/wlan",
+            rollback_file=rollback,
+        )
+
+    assert [call[0] for call in client.calls] == ["GET"]
+    assert rollback.read_bytes() == b"previous record"
+    assert list(tmp_path.iterdir()) == [rollback]
+
+
+def test_wlan_dry_run_can_preview_unrestorable_ssid(tmp_path: Path) -> None:
+    client = FakeWlanClient([{"ssid": ""}])
+    rollback = tmp_path / "rollback.json"
+    changed = wlan_update.apply_ssid_change(
+        client,  # type: ignore[arg-type]
+        site_id="site",
+        wlan_id="wlan",
+        desired_ssid="New",
+        apply=False,
+        confirmation=None,
+        rollback_file=rollback,
+    )
+    assert not changed
+    assert [call[0] for call in client.calls] == ["GET"]
+    assert not rollback.exists()
 
 
 def test_wlan_update_blocks_missing_rollback_directory_before_put(

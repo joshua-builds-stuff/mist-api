@@ -14,12 +14,15 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from io import BytesIO
 from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import requests
 
 DEFAULT_BASE_URL = "https://api.mist.com/api/v1"
+DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_CONFIGURABLE_RESPONSE_BYTES = 64 * 1024 * 1024
 OFFICIAL_API_HOSTS = frozenset(
     {
         "api.mist.com",
@@ -57,6 +60,59 @@ class MistAPIError(RuntimeError):
             or not 400 <= self.status_code < 500
             or self.status_code == 408
         )
+
+
+class _MistTokenAuth(requests.auth.AuthBase):
+    """Keep explicit token authentication ahead of session and netrc defaults."""
+
+    def __init__(self, token: str, max_response_bytes: int) -> None:
+        self._authorization = f"Token {token}"
+        self.max_response_bytes = max_response_bytes
+
+    def __call__(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
+        request.headers["Authorization"] = self._authorization
+        # Run before caller-supplied session hooks that may access .content.
+        request.register_hook("response", self._guard_response)
+        return request
+
+    def _guard_response(self, response: requests.Response, **_kwargs: Any) -> None:
+        # Even with allow_redirects=False, Requests reads the redirect body
+        # to prepare Response.next. Stop before that unbounded read.
+        if response.is_redirect:
+            response.close()
+            raise MistAPIError(
+                f"Mist API redirect blocked (HTTP {response.status_code})",
+                status_code=response.status_code,
+            )
+        if 200 <= response.status_code < 300:
+            _buffer_response(response, self.max_response_bytes)
+
+
+def _buffer_response(response: requests.Response, max_bytes: int) -> None:
+    """Count decoded bytes, including for compressed and chunked responses."""
+    try:
+        if isinstance(getattr(response, "_content", None), bytes) or not hasattr(
+            response, "iter_content"
+        ):
+            # Already buffered by the hook or an injected session.
+            if len(response.content) > max_bytes:
+                raise MistAPIError(
+                    "Mist API response exceeds the configured size limit"
+                )
+            return
+        body = BytesIO()
+        for chunk in response.iter_content(chunk_size=min(64 * 1024, max_bytes + 1)):
+            if body.tell() + len(chunk) > max_bytes:
+                raise MistAPIError(
+                    "Mist API response exceeds the configured size limit"
+                )
+            body.write(chunk)
+        # iter_content marks the stream consumed. Retain Requests' buffered
+        # response API (.content, .text, .json) for direct request() callers.
+        response._content = body.getvalue()
+    except BaseException:
+        response.close()
+        raise
 
 
 def _json_payload(
@@ -155,6 +211,7 @@ class MistClient:
         base_url: str = DEFAULT_BASE_URL,
         allow_custom_base_url: bool = False,
         timeout: float = 30.0,
+        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         max_retries: int = 3,
         max_retry_delay: float = 30.0,
         retry_jitter: float = 0.25,
@@ -178,6 +235,13 @@ class MistClient:
             raise ValueError("Mist API token must be a non-empty single-line value")
         if not 0 < timeout <= 300:
             raise ValueError("timeout must be greater than 0 and at most 300 seconds")
+        if (
+            type(max_response_bytes) is not int
+            or not 1 <= max_response_bytes <= MAX_CONFIGURABLE_RESPONSE_BYTES
+        ):
+            raise ValueError(
+                f"max_response_bytes must be between 1 and {MAX_CONFIGURABLE_RESPONSE_BYTES}"
+            )
         if not 0 <= max_retries <= 10:
             raise ValueError("max_retries must be between 0 and 10")
         if not 0 < max_retry_delay <= 60:
@@ -188,7 +252,7 @@ class MistClient:
             raise ValueError("retry_jitter must be between 0 and 5 seconds")
 
         self.base_url = validated_base_url
-        self._authorization = f"Token {token.strip()}"
+        self._auth = _MistTokenAuth(token.strip(), max_response_bytes)
         self.timeout = timeout
         self.max_retries = max_retries
         self.max_retry_delay = max_retry_delay
@@ -198,6 +262,10 @@ class MistClient:
         self._owns_session = session is None
         self._sleep = sleep
         self._random_value = random_value
+
+    @property
+    def max_response_bytes(self) -> int:
+        return self._auth.max_response_bytes
 
     def __enter__(self) -> MistClient:
         return self
@@ -255,15 +323,20 @@ class MistClient:
                     normalized_method,
                     url,
                     headers={
-                        "Authorization": self._authorization,
                         "Accept": "application/json",
                         "Content-Type": "application/json",
                     },
+                    auth=self._auth,
                     params=dict(params) if params is not None else None,
                     json=payload,
                     timeout=self.timeout,
                     allow_redirects=False,
+                    stream=True,
                 )
+                if 200 <= response.status_code < 300:
+                    # Injected sessions may bypass Requests' response hooks.
+                    _buffer_response(response, self.max_response_bytes)
+                    return response
             except (requests.ConnectionError, requests.Timeout) as exc:
                 if attempt >= retry_count:
                     raise MistAPIError(
@@ -298,14 +371,12 @@ class MistClient:
                 self._sleep(delay)
                 continue
 
-            if not 200 <= response.status_code < 300:
-                status_code = response.status_code
-                response.close()
-                raise MistAPIError(
-                    f"Mist API {normalized_method} request failed with HTTP {status_code}",
-                    status_code=status_code,
-                )
-            return response
+            status_code = response.status_code
+            response.close()
+            raise MistAPIError(
+                f"Mist API {normalized_method} request failed with HTTP {status_code}",
+                status_code=status_code,
+            )
 
         raise AssertionError("unreachable retry state")
 
@@ -323,7 +394,7 @@ class MistClient:
                 return None
             try:
                 return response.json()
-            except ValueError:
+            except (ValueError, RecursionError):
                 raise MistAPIError(
                     f"Mist API {method.upper()} response was not valid JSON"
                 ) from None
